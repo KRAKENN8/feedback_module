@@ -81,9 +81,12 @@ class FeedbackValidator
             $cleaned = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/u', '', $com);
             $com = $cleaned === null ? null : trim($cleaned);
             if ($com !== null && $com !== '') {
-                $charCount = function_exists('mb_strlen')
-                    ? mb_strlen($com, 'UTF-8')
-                    : (preg_match_all('/./u', $com) ?: strlen($com));
+                if (function_exists('mb_strlen')) {
+                    $charCount = mb_strlen($com, 'UTF-8');
+                } else {
+                    $matched = preg_match_all('/./us', $com);
+                    $charCount = $matched === false ? strlen($com) : $matched;
+                }
                 if ($charCount > 500) {
                     return ['ok' => false, 'error' => 'too_long'];
                 }

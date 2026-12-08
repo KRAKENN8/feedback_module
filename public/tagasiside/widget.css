@@ -22,6 +22,7 @@
     border-radius: 99px;
     padding: .7rem 1.2rem;
     font: 700 15px 'Montserrat', 'Segoe UI', Arial, sans-serif;
+    white-space: nowrap;
     cursor: pointer;
     box-shadow: 0 4px 16px rgba(13, 35, 59, .2);
     transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease;
@@ -95,10 +96,11 @@
     max-height: calc(100vh - 1rem);
     max-height: calc(100dvh - 1rem);
     overflow: auto;
+    overscroll-behavior: contain;
     border-radius: 16px;
     box-shadow: 0 24px 60px rgba(13, 35, 59, .24);
-    padding: 1.4rem 1.6rem;
-    font: 15px/1.45 'Montserrat', 'Segoe UI', Arial, sans-serif;
+    padding: 1.25rem 1.45rem;
+    font: 15px/1.4 'Montserrat', 'Segoe UI', Arial, sans-serif;
 }
 
 .lf-m:focus {
@@ -129,7 +131,7 @@
 .lf-m fieldset {
     border: 0;
     padding: 0;
-    margin: 0 0 1rem;
+    margin: 0 0 .85rem;
 }
 
 .lf-m legend {
@@ -139,10 +141,36 @@
 }
 
 .lf-m label {
-    display: block;
-    padding: .25rem 0;
+    display: flex;
+    align-items: flex-start;
+    gap: .5rem;
+    padding: .22rem 0;
     color: var(--ee-ink);
     cursor: pointer;
+}
+
+.lf-m input[type="radio"] {
+    margin-top: .22rem;
+    flex-shrink: 0;
+}
+
+.lf-m .lf-scale-option {
+    padding: .3rem .55rem;
+    margin-bottom: .22rem;
+    border: 1px solid var(--ee-border);
+    border-radius: 8px;
+    transition: background-color .15s ease, border-color .15s ease;
+}
+
+.lf-m .lf-scale-option:hover {
+    background: var(--ee-blue-soft);
+    border-color: var(--ee-blue);
+}
+
+.lf-m .lf-scale-option:has(input:checked) {
+    background: var(--ee-blue-soft);
+    border-color: var(--ee-blue);
+    font-weight: 600;
 }
 
 .lf-m textarea {

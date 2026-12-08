@@ -2,14 +2,17 @@
  * Тесты безопасности и функциональности панели администратора (tagasiside.php).
  *
  * Проверяют:
- * - Защиту от CSV Formula Injection при экспорте.
+ * - Защиту от CSV Formula Injection в FeedbackRepository::sanitizeCsvCell.
  * - Ограничение доступа неавторизованным пользователям (403 Forbidden).
  * - Авторизацию по паролю в standalone-режиме и защиту от CSRF.
- * - Проверку роли Peakasutaja в AdminAuth и блокировку обычной роли kasutaja (403 Forbidden).
+ * - Проверку роли Peakasutaja и режима limis в AdminAuth / tagasiside.php.
  */
 
 import assert from 'node:assert/strict';
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 const baseUrl = (process.env.LIMIS_TEST_BASE_URL || 'http://localhost:8080').replace(/\/+$/, '');
@@ -25,28 +28,28 @@ function extractCsrfAndCookie(html, headers) {
     return { csrf, cookie };
 }
 
-// Проверка правила санитизации формул из public/admin/tagasiside.php:
-// $safe = fn($v) => ($v !== null && preg_match('/^[=+\-@\t\r]/', (string)$v)) ? "'" . $v : $v;
-function sanitizeCsvFormula(value) {
-    if (value !== null && /^[=+\-@\t\r]/.test(String(value))) {
-        return "'" + value;
-    }
-    return value;
-}
-
-test('CSV formula injection sanitizer escapes dangerous leading characters', () => {
-    assert.equal(sanitizeCsvFormula('=SUM(1+2)'), "'=SUM(1+2)");
-    assert.equal(sanitizeCsvFormula('+12345'), "'+12345");
-    assert.equal(sanitizeCsvFormula('-5+2'), "'-5+2");
-    assert.equal(sanitizeCsvFormula('@SUM'), "'@SUM");
-    assert.equal(sanitizeCsvFormula('\tcmd'), "'\tcmd");
-    assert.equal(sanitizeCsvFormula('\rcmd'), "'\rcmd");
-
-    // Обычные и безопасные строки не должны искажаться
-    assert.equal(sanitizeCsvFormula('Hea teenus'), 'Hea teenus');
-    assert.equal(sanitizeCsvFormula('Отличный сервис!'), 'Отличный сервис!');
-    assert.equal(sanitizeCsvFormula('12345'), '12345');
-    assert.equal(sanitizeCsvFormula(null), null);
+test('FeedbackRepository::sanitizeCsvCell escapes dangerous leading characters', () => {
+    const phpCode = `
+        require 'src/FeedbackRepository.php';
+        $cases = [
+            ['=SUM(1+2)', "'=SUM(1+2)"],
+            ['+12345', "'+12345"],
+            ['-5+2', "'-5+2"],
+            ['@SUM', "'@SUM"],
+            ["\\tcmd", "'\\tcmd"],
+            ["\\rcmd", "'\\rcmd"],
+            ['Hea teenus', 'Hea teenus'],
+            ['Отличный сервис!', 'Отличный сервис!'],
+            ['12345', '12345'],
+            [null, null],
+        ];
+        foreach ($cases as [$in, $exp]) {
+            assert(FeedbackRepository::sanitizeCsvCell($in) === $exp);
+        }
+        echo 'OK';
+    `;
+    const result = execFileSync(phpBin, ['-r', phpCode], { encoding: 'utf8' });
+    assert.match(result, /OK/);
 });
 
 test('unauthenticated request to CSV export is rejected with 403 Forbidden', async () => {
@@ -125,9 +128,20 @@ test('login attempt with invalid password displays an error notification', async
     assert.doesNotMatch(html, /class=["']summary-grid["']/i);
 });
 
-test('AdminAuth class recognizes Peakasutaja case-insensitively and rejects other roles', () => {
-    const phpCode = `$roles=['Peakasutaja'=>true,'peakasutaja'=>true,'PEAKASUTAJA'=>true,'peakasutaja:100'=>true,'kasutaja'=>false,'teenistuja'=>false,'kodanik_er:1728'=>false,''=>false];foreach($roles as $r=>$exp){$_SESSION['active_role']=$r;assert(AdminAuth::isPeakasutaja()===$exp);}unset($_SESSION['active_role']);$_SESSION['role']='peakasutaja';assert(AdminAuth::isPeakasutaja()===true);echo 'OK';`;
-    const result = execSync(`"${phpBin}" -r "require 'src/bootstrap.php'; ${phpCode}"`, { encoding: 'utf8' });
+test('AdminAuth recognizes Peakasutaja case-insensitively, clears user_role on logout, and rejects other roles', () => {
+    const phpCode = `
+        require 'src/bootstrap.php';
+        $roles=['Peakasutaja'=>true,'peakasutaja'=>true,'PEAKASUTAJA'=>true,'peakasutaja:100'=>true,'kasutaja'=>false,'teenistuja'=>false,'kodanik_er:1728'=>false,''=>false];
+        foreach($roles as $r=>$exp){$_SESSION['active_role']=$r;assert(AdminAuth::isPeakasutaja()===$exp);}
+        unset($_SESSION['active_role']);
+        $_SESSION['role']='peakasutaja';
+        assert(AdminAuth::isPeakasutaja()===true);
+        $_SESSION['user_role']='peakasutaja';
+        AdminAuth::logout();
+        assert(AdminAuth::getActiveRole()===null);
+        echo 'OK';
+    `;
+    const result = execFileSync(phpBin, ['-r', phpCode], { encoding: 'utf8' });
     assert.match(result, /OK/);
 });
 
@@ -139,6 +153,30 @@ test('access to tagasiside.php with active role kasutaja renders 403 Forbidden s
     assert.match(result, /Обратитесь к главному пользователю/);
 });
 
+test('in limis mode unauthenticated access returns 403 without creating session or logout form', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'limis-auth-test-'));
+    const cfgPath = join(tempDir, 'config.php');
+    writeFileSync(cfgPath, `<?php return ['auth_mode' => 'limis', 'secret' => 'test-secret'];`);
+    try {
+        const phpCode = `
+            register_shutdown_function(static function () {
+                echo '|SESS:' . session_status();
+            });
+            $_GET['ui'] = 'ru';
+            include 'public/admin/tagasiside.php';
+        `;
+        const result = execFileSync(phpBin, ['-r', phpCode], {
+            encoding: 'utf8',
+            env: { ...process.env, LF_CONFIG: cfgPath }
+        });
+        assert.match(result, /Требуется роль Главного пользователя/);
+        assert.doesNotMatch(result, /name="logout"/i);
+        assert.match(result, /\|SESS:1$/); // PHP_SESSION_NONE
+    } finally {
+        rmSync(tempDir, { recursive: true, force: true });
+    }
+});
+
 test('authenticated CSV export returns exactly 9 columns without field duplication', () => {
     const phpCode = `session_id('csvtestsession');session_start();$_SESSION['active_role']='peakasutaja';session_write_close();$_COOKIE['PHPSESSID']='csvtestsession';$_GET['csv']='1';include 'public/admin/tagasiside.php';`;
     const result = execSync(`"${phpBin}" -r "${phpCode}"`, { encoding: 'utf8' });
@@ -148,4 +186,51 @@ test('authenticated CSV export returns exactly 9 columns without field duplicati
         const cols = line.split(';');
         assert.equal(cols.length, 9, `Each CSV row must have exactly 9 columns, got ${cols.length}`);
     }
+});
+
+test('FeedbackRepository::buildFilterClause validates days, lang, and page_group safely', () => {
+    const phpCode = `
+        require 'src/bootstrap.php';
+        $all = FeedbackRepository::buildFilterClause(999, 'xx', 'unknown');
+        assert($all['where'] === 'created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)');
+        assert($all['params'] === []);
+
+        $filtered = FeedbackRepository::buildFilterClause(90, 'ru', 'eservices');
+        assert($filtered['where'] === 'created_at >= DATE_SUB(NOW(), INTERVAL 90 DAY) AND lang = ? AND page_group = ?');
+        assert($filtered['params'] === ['ru', 'eservices']);
+        echo 'OK';
+    `;
+    const result = execFileSync(phpBin, ['-r', phpCode], { encoding: 'utf8' });
+    assert.match(result, /OK/);
+});
+
+test('FeedbackValidator strips control chars, handles UTF-8 emojis, and enforces 500 chars', () => {
+    const phpCode = `
+        require 'src/bootstrap.php';
+        $ok = FeedbackValidator::validate([
+            'lang' => 'et',
+            'purpose' => 'eservices',
+            'completed' => 'yes',
+            'ease_rating' => 5,
+            'difficulty' => '',
+            'page_group' => '',
+            'comment' => "  Aitäh\\x00! " . str_repeat('😀', 490) . "  ",
+        ]);
+        assert($ok['ok'] === true);
+        assert($ok['data']['difficulty'] === null);
+        assert($ok['data']['page_group'] === null);
+        assert(preg_match_all('/./us', $ok['data']['comment']) === 497);
+
+        $tooLong = FeedbackValidator::validate([
+            'lang' => 'ru',
+            'purpose' => 'other',
+            'completed' => 'no',
+            'ease_rating' => 2,
+            'comment' => str_repeat('Я', 501),
+        ]);
+        assert($tooLong['ok'] === false && $tooLong['error'] === 'too_long');
+        echo 'OK';
+    `;
+    const result = execFileSync(phpBin, ['-r', phpCode], { encoding: 'utf8' });
+    assert.match(result, /OK/);
 });

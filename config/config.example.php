@@ -10,8 +10,19 @@ return [
 
     // Режим аутентификации панели администратора:
     // 'standalone' - локальный режим разработки с отдельным паролем (admin_hash)
-    // 'limis'      - штатный режим LIMIS: проверяет роль $_SESSION['active_role'] или $_SESSION['role'] === 'peakasutaja'
+    // 'limis'      - штатный режим LIMIS: проверяет роль в сессии LIMIS (Peakasutaja)
     'auth_mode' => 'standalone',
+
+    // Разрешённые роли для доступа к панели администратора и ключи сессии LIMIS
+    'admin_roles'       => ['Peakasutaja'],
+    'session_role_keys' => ['active_role', 'role', 'user_role'],
+
+    // URL возврата на главную LIMIS и (опционально) страницу смены роли в режиме 'limis'
+    'limis_home_url'        => '/',
+    'limis_switch_role_url' => '',
+
+    // Срок хранения детальных ответов в днях (используется в bin/purge.php)
+    'retention_days' => 180,
 
     // Redis (Rate Limiting)
     'redis_enabled' => true,

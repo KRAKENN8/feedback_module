@@ -25,10 +25,14 @@ class FakeElement {
         this.type = attrs.type || '';
         this.name = attrs.name || '';
         this.id = attrs.id || '';
+        this.href = attrs.href || '';
         this.textContent = attrs.textContent || '';
-        this.value = attrs.value || '';
+        this.value = attrs.value !== undefined ? String(attrs.value) : '';
+        this.checked = !!attrs.checked;
+        this.maxLength = attrs.maxLength;
         this.disabled = !!attrs.disabled;
         this.tabIndex = attrs.tabIndex !== undefined ? attrs.tabIndex : 0;
+        this.style = {};
         this.children = [];
         this.parentElement = null;
         this.ownerDocument = null;
@@ -51,12 +55,35 @@ class FakeElement {
         }
     }
 
+    appendChild(child) {
+        this.append(child);
+        return child;
+    }
+
+    replaceChildren(...kids) {
+        for (const child of this.children) {
+            child.parentElement = null;
+        }
+        this.children = [];
+        this.textContent = '';
+        this.append(...kids);
+    }
+
     setAttribute(name, value) {
         this.attributes.set(name, String(value));
     }
 
     getAttribute(name) {
         return this.attributes.get(name) || null;
+    }
+
+    removeAttribute(name) {
+        this.attributes.delete(name);
+    }
+
+    contains(target) {
+        if (target === this) return true;
+        return this.children.some(child => child.contains(target));
     }
 
     addEventListener(event, fn) {
@@ -89,10 +116,15 @@ class FakeElement {
         const testMatch = el => {
             if (selector === '.lf-ov' && el.className?.includes('lf-ov')) return true;
             if (selector === '.lf-inv' && el.className?.includes('lf-inv')) return true;
+            if (selector === '.lf-inv-title' && el.className?.includes('lf-inv-title')) return true;
             if (selector === '.lf-btn' && el.className?.includes('lf-btn')) return true;
             if (selector === '.lf-inv-dismiss' && el.className?.includes('lf-inv-dismiss')) return true;
+            if (selector === '.lf-err' && el.className?.includes('lf-err')) return true;
             if (selector === 'input' && el.tagName === 'INPUT') return true;
+            if (selector === 'textarea' && el.tagName === 'TEXTAREA') return true;
             if (selector === 'button' && el.tagName === 'BUTTON') return true;
+            const radioMatch = selector.match(/^input\[name=([^\]]+)\]:checked$/);
+            if (radioMatch && el.tagName === 'INPUT' && el.name === radioMatch[1] && el.checked) return true;
             if (selector.includes('input:not([tabindex="-1"]),textarea,button:not(:disabled)')) {
                 if (el.disabled) return false;
                 if (el.tabIndex === -1 || el.getAttribute('tabindex') === '-1') return false;
@@ -113,6 +145,7 @@ class FakeElement {
 
 function loadWidget({
     pageKey,
+    page,
     lang,
     href = 'https://limis.example/services',
     storedPages,
@@ -123,7 +156,9 @@ function loadWidget({
     storedMs,
     storedUntil,
     inviteAfterSeconds,
-    inviteMinPages
+    inviteMinPages,
+    hasBody = true,
+    fetchImpl
 } = {}) {
     const values = new Map();
     if (storedPages !== undefined) values.set('lf_pages', storedPages);
@@ -160,12 +195,14 @@ function loadWidget({
         if (idx !== -1) list.splice(idx, 1);
     };
 
+    const docListeners = new Map();
     const doc = {
         hidden,
         activeElement: null,
         currentScript: {
             dataset: {
                 ...(pageKey === undefined ? {} : { pageKey }),
+                ...(page === undefined ? {} : { page }),
                 critical,
                 ...(lang === undefined ? {} : { lang }),
                 ...(inviteAfterSeconds === undefined ? {} : { inviteAfterSeconds: String(inviteAfterSeconds) }),
@@ -180,15 +217,22 @@ function loadWidget({
             el.ownerDocument = doc;
             return el;
         },
+        createElementNS: (_ns, tag) => doc.createElement(tag),
+        addEventListener: (ev, fn) => {
+            if (!docListeners.has(ev)) docListeners.set(ev, []);
+            docListeners.get(ev).push(fn);
+        },
         querySelector: sel => doc.body?.querySelector(sel) || null,
         querySelectorAll: sel => doc.body?.querySelectorAll(sel) || []
     };
-    doc.body = new FakeElement('body');
-    doc.body.ownerDocument = doc;
+    const bodyEl = new FakeElement('body');
+    bodyEl.ownerDocument = doc;
+    doc.body = hasBody ? bodyEl : null;
     doc.documentElement = new FakeElement('html', { lang: 'et' });
     doc.documentElement.ownerDocument = doc;
 
     const window = {};
+    const defaultFetch = async () => ({ ok: true, status: 200, json: async () => ({ token: 'mock-token' }) });
 
     runInNewContext(widgetSource, {
         document: doc,
@@ -197,8 +241,9 @@ function loadWidget({
         location: new URL(href),
         URL,
         addEventListener,
+        removeEventListener,
         setInterval,
-        fetch: async () => ({ json: async () => ({ token: 'mock-token' }) })
+        fetch: fetchImpl || defaultFetch
     });
 
     return {
@@ -207,6 +252,10 @@ function loadWidget({
         document: doc,
         storage: values,
         tick: () => intervalFn?.(),
+        triggerDomReady: () => {
+            doc.body = bodyEl;
+            for (const fn of docListeners.get('DOMContentLoaded') || []) fn();
+        },
         emit: (event, detail) => {
             for (const fn of windowListeners.get(event) || []) {
                 fn({ detail });
@@ -479,4 +528,126 @@ test('widget LimisFeedback.setLanguage dynamically changes language and syncs to
     assert.equal(triggerBtn.textContent, 'Hinda LIMIS-t');
     assert.equal(widget.storage.get('language'), 'et');
     assert.equal(widget.api.getLanguage(), 'et');
+});
+
+test('localStorage language is preserved over data-lang when URL has no lang parameter', () => {
+    const widget = loadWidget({
+        href: 'https://limis.narva.ee/start/main.php',
+        lang: 'et',
+        storedLanguage: 'ru'
+    });
+    const triggerBtn = widget.document.querySelector('.lf-btn');
+    assert.equal(triggerBtn.textContent, 'Оценить LIMIS');
+    assert.equal(widget.storage.get('language'), 'ru');
+    assert.equal(widget.api.getLanguage(), 'ru');
+});
+
+test('CustomEvent supports scalar details and limis-feedback:page event', () => {
+    const widget = loadWidget({
+        pageKey: 'page-1',
+        storedMs: 45000
+    });
+
+    widget.emit('limis-feedback:page', 'page-2');
+    assert.deepEqual(widget.pages(), ['page-1', 'page-2']);
+
+    widget.emit('limis-feedback:lang', 'ru');
+    assert.equal(widget.api.getLanguage(), 'ru');
+
+    widget.emit('limis-feedback:critical', true);
+    widget.tick();
+    assert.equal(widget.document.querySelector('.lf-inv'), null);
+
+    widget.emit('limis-feedback:critical', false);
+    widget.tick();
+    const invite = widget.document.querySelector('.lf-inv');
+    assert.notEqual(invite, null);
+    assert.equal(invite.querySelector('.lf-inv-title').textContent, 'Помогите сделать LIMIS лучше!');
+
+    // Dynamic language switch also updates visible invite banner
+    widget.api.setLanguage('et');
+    assert.equal(invite.querySelector('.lf-inv-title').textContent, 'Aita muuta LIMIS paremaks!');
+});
+
+test('widget defers button mount until DOMContentLoaded when body is absent', () => {
+    const widget = loadWidget({ pageKey: 'home', hasBody: false });
+    assert.equal(widget.document.querySelector('.lf-btn'), null);
+
+    widget.triggerDomReady();
+    assert.notEqual(widget.document.querySelector('.lf-btn'), null);
+});
+
+test('form validates required answers, submits JSON with emoji-safe slicing, and shows thank-you screen', async () => {
+    const requests = [];
+    const widget = loadWidget({
+        pageKey: 'home',
+        page: 'eservices',
+        fetchImpl: async (url, init) => {
+            requests.push({ url, init });
+            if (url.endsWith('token.php')) {
+                return { ok: true, status: 200, json: async () => ({ token: 'tok-123' }) };
+            }
+            return { ok: true, status: 200, json: async () => ({ ok: true }) };
+        }
+    });
+
+    widget.document.querySelector('.lf-btn').onclick();
+    const dialog = widget.document.querySelector('.lf-ov').children[0];
+
+    // Wait for initial token fetch
+    await Promise.resolve();
+
+    // Missing required selections -> shows validation error
+    await dialog.onsubmit({ preventDefault() {} });
+    const errBox = dialog.querySelector('.lf-err');
+    assert.equal(errBox.style.display, 'flex');
+
+    // Select required answers and fill 505 code points including emoji surrogate pairs
+    dialog.querySelectorAll('input').find(i => i.name === 'purpose' && i.value === 'eservices').checked = true;
+    dialog.querySelectorAll('input').find(i => i.name === 'completed' && i.value === 'yes').checked = true;
+    dialog.querySelectorAll('input').find(i => i.name === 'ease_rating' && String(i.value) === '5').checked = true;
+    const textarea = dialog.querySelector('textarea');
+    textarea.value = '😀'.repeat(505);
+
+    await dialog.onsubmit({ preventDefault() {} });
+
+    const submitCall = requests.find(r => r.url.endsWith('submit.php'));
+    assert.ok(submitCall);
+    const payload = JSON.parse(submitCall.init.body);
+    assert.equal(payload.token, 'tok-123');
+    assert.equal(payload.page_group, 'eservices');
+    assert.equal([...payload.comment].length, 500);
+    assert.equal(dialog.children[0].textContent, 'Täname tagasiside eest!');
+});
+
+test('form handles 409 duplicate and 429 rate-limit errors appropriately', async () => {
+    let statusToReturn = 409;
+    let tokenSeq = 1;
+    const widget = loadWidget({
+        pageKey: 'home',
+        fetchImpl: async url => {
+            if (url.endsWith('token.php')) {
+                return { ok: true, status: 200, json: async () => ({ token: `tok-${tokenSeq++}` }) };
+            }
+            return { ok: false, status: statusToReturn, json: async () => ({ error: 'err' }) };
+        }
+    });
+
+    widget.document.querySelector('.lf-btn').onclick();
+    const dialog = widget.document.querySelector('.lf-ov').children[0];
+    dialog.querySelectorAll('input').find(i => i.name === 'purpose').checked = true;
+    dialog.querySelectorAll('input').find(i => i.name === 'completed').checked = true;
+    dialog.querySelectorAll('input').find(i => i.name === 'ease_rating').checked = true;
+
+    await dialog.onsubmit({ preventDefault() {} });
+    const submitBtn = dialog.querySelectorAll('button').find(b => b.type === 'submit');
+    assert.equal(submitBtn.disabled, false);
+    const errText = dialog.querySelector('.lf-err').children.map(c => c.textContent).join(' ');
+    assert.match(errText, /juba saadetud|уже отправлен/i);
+
+    statusToReturn = 429;
+    await dialog.onsubmit({ preventDefault() {} });
+    assert.equal(submitBtn.disabled, true);
+    const rateErrText = dialog.querySelector('.lf-err').children.map(c => c.textContent).join(' ');
+    assert.match(rateErrText, /Liiga palju|Слишком много/i);
 });

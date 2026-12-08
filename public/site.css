@@ -9,18 +9,6 @@
     --ee-bg: #f5f7fa;
     --ee-white: #ffffff;
     --ee-focus: #ffcc00;
-
-    /* Aliases */
-    --navy: var(--ee-blue-dark);
-    --blue: var(--ee-blue);
-    --blue-dark: var(--ee-blue-dark);
-    --blue-light: var(--ee-blue-soft);
-    --ink: var(--ee-ink);
-    --muted: var(--ee-muted);
-    --line: var(--ee-border);
-    --surface: var(--ee-white);
-    --canvas: var(--ee-bg);
-    --focus: var(--ee-focus);
 }
 
 * {
@@ -54,15 +42,9 @@ body {
     gap: 18px;
 }
 
-.site-header .brand-mark,
-.limis-header .brand-mark {
-    display: none;
-}
-
 .site-header #header-title,
 .limis-header__brand,
-.site-brand,
-.site-brand-name {
+.site-brand {
     color: #fff;
     font-family: 'Montserrat', 'Lato', Arial, sans-serif;
     font-size: 1.12rem;
@@ -172,8 +154,7 @@ body {
     }
     .site-header #header-title,
     .limis-header__brand,
-    .site-brand,
-    .site-brand-name {
+    .site-brand {
         font-size: .95rem;
     }
     .site-header .language-switcher,
@@ -271,7 +252,7 @@ body {
     padding: 20px 24px;
     background: #fbfdff;
     border: 1px solid #c7d8e8;
-    border-left: 5px solid var(--blue);
+    border-left: 5px solid var(--ee-blue);
     border-radius: 10px;
     box-shadow: 0 4px 16px rgba(23, 98, 165, .06);
 }
