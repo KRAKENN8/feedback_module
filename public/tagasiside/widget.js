@@ -208,7 +208,7 @@
         } catch (e) {}
     };
 
-    const host = el('div', { id: 'limis-feedback-root' });
+    const host = el('div', { id: 'limis-feedback-root', lang: currentLang });
     const root = typeof host.attachShadow === 'function' ? host.attachShadow({ mode: 'open' }) : host;
     const getActiveEl = () => (root !== host && root.activeElement) ? root.activeElement : document.activeElement;
 
@@ -284,7 +284,7 @@
             if (e.target === ov) close();
         };
 
-        const m = el('form', { className: 'lf-m', noValidate: true });
+        const m = el('form', { className: 'lf-m', noValidate: true, lang: currentLang });
         m.tabIndex = -1;
         m.setAttribute('role', 'dialog');
         m.setAttribute('aria-modal', 'true');
@@ -298,14 +298,23 @@
 
         Q.forEach(q => {
             const f = el('fieldset', q.n ? { className: 'lf-scale' } : {});
-            const lg = el('legend', { textContent: t(q.q) + (q.r ? ' *' : '') });
+            if (q.r) {
+                f.setAttribute('aria-required', 'true');
+            }
+            const lg = el('legend', { textContent: t(q.q) });
+            if (q.r) {
+                const reqMark = el('span', { className: 'lf-req', textContent: ' *' });
+                reqMark.setAttribute('aria-hidden', 'true');
+                lg.append(reqMark);
+            }
             f.append(lg);
 
             q.o.forEach(o => {
                 const i = el('input', {
                     type: 'radio',
                     name: q.k,
-                    value: o[0]
+                    value: o[0],
+                    required: !!q.r
                 });
                 f.append(el('label', q.n ? { className: 'lf-scale-option' } : {}, [
                     i,
@@ -328,15 +337,28 @@
         });
         wr.id = 'lf-w';
         const counter = el('p', { id: 'lf-count', className: 'lf-count' });
+        const limitLive = el('span', { className: 'lf-sr-only' });
+        limitLive.setAttribute('aria-live', 'polite');
+        limitLive.setAttribute('aria-atomic', 'true');
+        let lastLimitAnnounced = -1;
         const updateCounter = () => {
-            counter.textContent = t(X.count)
-                .replace('{count}', String([...ta.value].length))
+            const len = [...ta.value].length;
+            const formatted = t(X.count)
+                .replace('{count}', String(len))
                 .replace('{max}', String(ta.maxLength));
+            counter.textContent = formatted;
+            if (len >= 450 && (len === 500 || Math.abs(len - lastLimitAnnounced) >= 25)) {
+                lastLimitAnnounced = len;
+                limitLive.textContent = formatted;
+            } else if (len < 450 && lastLimitAnnounced !== -1) {
+                lastLimitAnnounced = -1;
+                limitLive.textContent = '';
+            }
         };
         updateCounter();
         ta.setAttribute('aria-describedby', 'lf-w lf-count');
         ta.addEventListener('input', updateCounter);
-        cf.append(cl, wr, ta, counter);
+        cf.append(cl, wr, ta, counter, limitLive);
         m.append(cf);
 
         const hp = el('input', {
@@ -351,7 +373,7 @@
 
         const er = el('div', { className: 'lf-err' });
         er.setAttribute('role', 'alert');
-        er.setAttribute('aria-live', 'polite');
+        er.setAttribute('aria-atomic', 'true');
         m.append(er);
 
         const createErrorIcon = () => {
@@ -423,6 +445,11 @@
 
             if (!v('purpose') || !v('completed') || !v('ease_rating')) {
                 setError(t(X.req));
+                const missingKey = !v('purpose') ? 'purpose' : (!v('completed') ? 'completed' : 'ease_rating');
+                const firstMissing = m.querySelector(`input[name=${missingKey}]`);
+                if (firstMissing && typeof firstMissing.focus === 'function') {
+                    firstMissing.focus();
+                }
                 return;
             }
 
@@ -458,12 +485,14 @@
                     sup();
                     m.removeAttribute('aria-describedby');
                     const thanks = el('h2', { id: 'lf-h', textContent: t(X.ok) });
+                    thanks.setAttribute('role', 'status');
                     const ok = el('button', {
                         type: 'button',
                         className: 'lf-primary',
                         textContent: 'OK',
                         onclick: () => close()
                     });
+                    ok.setAttribute('aria-describedby', 'lf-h');
                     m.replaceChildren(
                         thanks,
                         el('div', { className: 'lf-a lf-success-actions' }, [ok])
@@ -561,9 +590,9 @@
         ls.set(M, String(ms));
 
         if (!inv && !open && !crit && pages.size >= inviteMinPages && ms >= inviteAfterMs) {
-            inv = el('div', { className: 'lf-inv' });
+            inv = el('div', { className: 'lf-inv', lang: currentLang });
             inv.setAttribute('role', 'region');
-            inv.setAttribute('aria-label', t(X.h));
+            inv.setAttribute('aria-labelledby', 'lf-inv-title');
 
             invOpenBtn = el('button', {
                 type: 'button',
@@ -580,6 +609,7 @@
                 className: 'lf-inv-dismiss'
             });
             invTitle = el('p', {
+                id: 'lf-inv-title',
                 textContent: t(X.h),
                 className: 'lf-inv-title'
             });
@@ -605,11 +635,12 @@
             currentLang = normalized;
             ru = currentLang === 'ru';
             ls.set('language', currentLang);
+            host.lang = currentLang;
             if (btn) {
                 btn.textContent = t(X.btn);
             }
             if (inv) {
-                inv.setAttribute('aria-label', t(X.h));
+                inv.lang = currentLang;
                 if (invTitle) invTitle.textContent = t(X.h);
                 if (invOpenBtn) invOpenBtn.textContent = t(X.btn);
                 if (invDismissBtn) invDismissBtn.textContent = t(X.no);

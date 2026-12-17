@@ -147,11 +147,14 @@ class FakeElement {
             if (selector === '.lf-inv-dismiss' && el.className?.includes('lf-inv-dismiss')) return true;
             if (selector === '.lf-err' && el.className?.includes('lf-err')) return true;
             if (selector === 'link' && el.tagName === 'LINK') return true;
+            if (selector === 'fieldset' && el.tagName === 'FIELDSET') return true;
             if (selector === 'input' && el.tagName === 'INPUT') return true;
             if (selector === 'textarea' && el.tagName === 'TEXTAREA') return true;
             if (selector === 'button' && el.tagName === 'BUTTON') return true;
             const radioMatch = selector.match(/^input\[name=([^\]]+)\]:checked$/);
             if (radioMatch && el.tagName === 'INPUT' && el.name === radioMatch[1] && el.checked) return true;
+            const plainRadioMatch = selector.match(/^input\[name=([^\]]+)\]$/);
+            if (plainRadioMatch && el.tagName === 'INPUT' && el.name === plainRadioMatch[1]) return true;
             if (selector.includes('input:not([tabindex="-1"]),textarea,button:not(:disabled)')) {
                 if (el.disabled) return false;
                 if (el.tabIndex === -1 || el.getAttribute('tabindex') === '-1') return false;
@@ -650,10 +653,15 @@ test('form validates required answers, submits JSON with emoji-safe slicing, and
     // Wait for initial token fetch
     await Promise.resolve();
 
-    // Missing required selections -> shows validation error
+    // Missing required selections -> shows validation error and focuses first missing question
     await dialog.onsubmit({ preventDefault() {} });
     const errBox = dialog.querySelector('.lf-err');
     assert.equal(errBox.style.display, 'flex');
+    assert.equal(errBox.getAttribute('role'), 'alert');
+    assert.equal(errBox.getAttribute('aria-atomic'), 'true');
+    assert.equal(errBox.getAttribute('aria-live'), null);
+    const host = widget.document.querySelector('#limis-feedback-root');
+    assert.equal(host.shadowRoot.activeElement.name, 'purpose');
 
     // Select required answers and fill 505 code points including emoji surrogate pairs
     dialog.querySelectorAll('input').find(i => i.name === 'purpose' && i.value === 'eservices').checked = true;
@@ -671,6 +679,10 @@ test('form validates required answers, submits JSON with emoji-safe slicing, and
     assert.equal(payload.page_group, 'eservices');
     assert.equal([...payload.comment].length, 500);
     assert.equal(dialog.children[0].textContent, 'Täname tagasiside eest!');
+    assert.equal(dialog.children[0].getAttribute('role'), 'status');
+    const okBtn = dialog.querySelector('button');
+    assert.equal(okBtn.getAttribute('aria-describedby'), 'lf-h');
+    assert.equal(host.shadowRoot.activeElement, okBtn);
 });
 
 test('form handles 409 duplicate and 429 rate-limit errors appropriately', async () => {
@@ -722,4 +734,30 @@ test('widget isolates styles in Shadow DOM and syncs on <html lang> mutation', (
     assert.equal(triggerBtn.textContent, 'Оценить LIMIS');
     assert.equal(widget.api.getLanguage(), 'ru');
     assert.equal(widget.storage.get('language'), 'ru');
+    assert.equal(host.lang, 'ru');
+});
+
+test('screen reader attributes enforce lang scope, required groups, and non-duplicated invite label', () => {
+    const widget = loadWidget({
+        href: 'https://limis.narva.ee/start/main.php?lang=ru',
+        storedPages: JSON.stringify(['page-1', 'page-2']),
+        storedMs: 44000
+    });
+    const host = widget.document.querySelector('#limis-feedback-root');
+    assert.equal(host.lang, 'ru');
+
+    widget.tick();
+    const invite = widget.document.querySelector('.lf-inv');
+    assert.equal(invite.lang, 'ru');
+    assert.equal(invite.getAttribute('aria-labelledby'), 'lf-inv-title');
+    assert.equal(invite.getAttribute('aria-label'), null);
+
+    widget.document.querySelector('.lf-btn').onclick();
+    const dialog = widget.document.querySelector('.lf-ov').children[0];
+    assert.equal(dialog.lang, 'ru');
+    const fieldsets = dialog.querySelectorAll('fieldset');
+    assert.equal(fieldsets[0].getAttribute('aria-required'), 'true');
+    assert.equal(fieldsets[1].getAttribute('aria-required'), 'true');
+    assert.equal(fieldsets[2].getAttribute('aria-required'), 'true');
+    assert.equal(fieldsets[3].getAttribute('aria-required'), null);
 });

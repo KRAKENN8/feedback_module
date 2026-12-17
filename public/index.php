@@ -138,8 +138,9 @@ $h = fn(string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBS
         <div class="limis-header__inner header-inner site-header-inner">
             <a class="limis-header__brand navbar-brand site-brand" href="?p=home&amp;lang=<?= $h($lang) ?>" title="Narva Linnavalitsuse Linnamajandusameti Infosüsteem (LIMIS)" aria-label="Narva Linnavalitsuse Linnamajandusameti Infosüsteem (LIMIS)">Narva Linnamajandusamet · LIMIS</a>
             <nav class="limis-header__nav" aria-label="<?= $h($text['language']) ?>">
-                <div class="limis-header__langs language-switcher site-language" aria-label="<?= $h($text['language']) ?>">
+                <div class="limis-header__langs">
                     <a href="?p=<?= $h($page) ?>&amp;lang=et" id="et" lang="et" class="<?= $lang === 'et' ? 'is-active' : '' ?>" <?= $lang === 'et' ? 'aria-current="page"' : '' ?> onclick="try{localStorage.setItem('language','et');}catch(e){}">ET</a>
+                    <span aria-hidden="true"></span>
                     <a href="?p=<?= $h($page) ?>&amp;lang=ru" id="ru" lang="ru" class="<?= $lang === 'ru' ? 'is-active' : '' ?>" <?= $lang === 'ru' ? 'aria-current="page"' : '' ?> onclick="try{localStorage.setItem('language','ru');}catch(e){}">RU</a>
                 </div>
             </nav>

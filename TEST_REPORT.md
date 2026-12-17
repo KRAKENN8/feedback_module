@@ -5,23 +5,23 @@
 > [!IMPORTANT]
 > **Фактический результат полного сквозного прогона `bin/test.ps1` с `LIMIS_TEST_ALLOW_WRITE=1` (PHP 8.5.12 + MariaDB 11 + Redis 8.8.4 + Node.js):**
 > - **Проверка синтаксиса PHP (`php -l`)**: пройдена без ошибок для всех PHP-файлов (`src/`, `public/`, `bin/`).
-> - **Unit- и integration-тесты (`50` проверок):** **50 пройдено, 0 провалено, 0 пропущено**.
+> - **Unit- и integration-тесты (`51` проверка):** **51 пройдено, 0 провалено, 0 пропущено**.
 > - **Регламентная очистка и права БД:** подтверждён запуск `bin/purge.php` (удаление 8 синтетических записей старше 180 дней) и минимальный набор привилегий пользователя MariaDB (`SELECT, INSERT, UPDATE, DELETE, LOCK TABLES`).
 > - **Браузерная проверка локального стенда (`http://127.0.0.1:8080`):** подтверждены открытие и отправка опроса на ET без перезагрузки страницы, сохранение записи в MariaDB, мобильная вёрстка RU (`375×812`) без горизонтального скролла и страница входа админ-панели с 0 консольных и сетевых ошибок.
 > - **Оставшиеся контурные проверки:** финальное тестирование в реальной сессии тестового портала LIMIS подлежит выполнению совместно с ответственным разработчиком заказчика.
 
 ---
 
-## 1. Сводка автотестов в репозитории (50 проверок)
+## 1. Сводка автотестов в репозитории (51 проверка)
 
 | Набор тестов | Файл | Кол-во | Что проверяет | Результат прогона (`bin/test.ps1`, `LIMIS_TEST_ALLOW_WRITE=1`) |
 |---|---|---:|---|---|
-| Unit-тесты виджета | `tests/widget.test.mjs` | 26 | Приоритет языка (`?lang=`, `localStorage`, `data-lang`, `MutationObserver`), синхронизация `language`, изоляция Shadow DOM (`#limis-feedback-root`), счётчик страниц/времени (45 с / 2 страницы / `document.hidden`), `data-critical` и события `limis-feedback:*`, `lf_until` (30 дней), `inert` и `Tab`-ловушка, `Escape`, валидация формы, UTF-8/эмодзи-обрезка (500 симв.), ошибки 409/429, `DOMContentLoaded` | **Пройдено: 26 / 26** |
+| Unit-тесты виджета | `tests/widget.test.mjs` | 27 | Приоритет языка (`?lang=`, `localStorage`, `data-lang`, `MutationObserver`), синхронизация `language`, изоляция Shadow DOM (`#limis-feedback-root`), совместимость со скринридерами (`lang` контейнера, `aria-required`, `role="alert"`, `role="status"` + `aria-describedby` на `OK`), счётчик страниц/времени, `data-critical` и события `limis-feedback:*`, `lf_until`, `inert`, `Tab`-ловушка, `Escape`, валидация формы, UTF-8/эмодзи-обрезка, ошибки 409/429, `DOMContentLoaded` | **Пройдено: 27 / 27** |
 | Интеграционные тесты Redis | `tests/redis.test.mjs` | 2 | Атомарное резервирование/освобождение rate limit через Lua-скрипт (`reserveRateLimit`/`releaseRateLimit`), fail-closed отказ `503 rate_unavailable` при недоступном Redis | **Пройдено: 2 / 2** |
 | Интеграционные тесты API | `tests/api.test.mjs` | 10 | `token.php` (`no-store`, формат токена), `submit.php` (`405 Allow: POST`, `400` битый JSON, `403` без/с битым токеном, honeypot `website`, `422` неверные ENUM / рейтинг 0 и 6 / комментарий >500 симв., сквозная запись в MariaDB) | **Пройдено: 10 / 10** |
 | Тесты админ-панели и ядра | `tests/admin.test.mjs` | 12 | `FeedbackRepository::sanitizeCsvCell` (CSV Injection), `FeedbackRepository::buildFilterClause`, `FeedbackValidator`, блокировка `?csv=1` (403), форма входа/CSRF/ошибки пароля, `AdminAuth::isPeakasutaja` и `logout()`, экран `403 Forbidden` для роли `kasutaja`, несоздание сессии в режиме `limis`, экспорт CSV ровно в 9 столбцов | **Пройдено: 12 / 12** |
 
-Для полного прогона всех 50 проверок в среде с PHP 8.5, MariaDB 11 и Redis выполните:
+Для полного прогона всех 51 проверки в среде с PHP 8.5, MariaDB 11 и Redis выполните:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File bin/test.ps1

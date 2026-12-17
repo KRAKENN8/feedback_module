@@ -39,8 +39,9 @@ $baseQuery = 'days=' . $days . '&amp;lang=' . $h($lang) . '&amp;page_group=' . $
             </a>
             <div class="topbar-label"><?= $h($T['admin_label']) ?></div>
             <nav class="limis-header__nav" aria-label="<?= $ui === 'et' ? 'Keelevalik' : 'Выбор языка' ?>">
-                <div class="limis-header__langs" aria-label="<?= $ui === 'et' ? 'Keelevalik' : 'Выбор языка' ?>">
+                <div class="limis-header__langs">
                     <a href="?<?= $baseQuery ?>&amp;ui=et" id="et" lang="et" class="<?= $ui === 'et' ? 'is-active' : '' ?>" <?= $ui === 'et' ? 'aria-current="page"' : '' ?>>ET</a>
+                    <span aria-hidden="true"></span>
                     <a href="?<?= $baseQuery ?>&amp;ui=ru" id="ru" lang="ru" class="<?= $ui === 'ru' ? 'is-active' : '' ?>" <?= $ui === 'ru' ? 'aria-current="page"' : '' ?>>RU</a>
                 </div>
             </nav>
@@ -48,10 +49,10 @@ $baseQuery = 'days=' . $days . '&amp;lang=' . $h($lang) . '&amp;page_group=' . $
                 <form method="post" class="logout-form">
                     <input type="hidden" name="csrf" value="<?= $h($csrf) ?>">
                     <input type="hidden" name="ui" value="<?= $h($ui) ?>">
-                    <button class="button button-quiet" name="logout" value="1"><?= $h($T['sign_out']) ?></button>
+                    <button class="button button-quiet limis-header__link" name="logout" value="1"><?= $h($T['sign_out']) ?></button>
                 </form>
             <?php else: ?>
-                <a class="button button-quiet" href="<?= $h($limisHomeUrl) ?>"><?= $h($T['return_home']) ?></a>
+                <a class="button button-quiet limis-header__link" href="<?= $h($limisHomeUrl) ?>"><?= $h($T['return_home']) ?></a>
             <?php endif; ?>
         </div>
     </header>

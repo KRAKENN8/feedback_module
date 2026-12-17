@@ -163,11 +163,11 @@ $bars = static function (array $d, int $t, string $type) use ($h, $T): string {
     foreach ($d as $k => $n) {
         $p = $t ? round($n * 100 / $t) : 0;
         $label = $T[$type . '_values'][$k] ?? (string)$k;
-        $o .= '<div class="bar-row"><span class="bar-label">' . $h($label) . '</span>'
+        $o .= '<li class="bar-row"><span class="bar-label">' . $h($label) . '</span>'
             . '<span class="bar-track"><i data-percent="' . $p . '" aria-hidden="true"></i></span>'
-            . '<b class="bar-value">' . (int)$n . ' (' . $p . '%)</b></div>';
+            . '<b class="bar-value">' . (int)$n . ' (' . $p . '%)</b></li>';
     }
-    return $o ?: '<p class="empty-state">' . $h($T['no_responses']) . '</p>';
+    return $o ? '<ul class="bar-list">' . $o . '</ul>' : '<p class="empty-state">' . $h($T['no_responses']) . '</p>';
 };
 
 require __DIR__ . '/tagasiside-dashboard.view.php';

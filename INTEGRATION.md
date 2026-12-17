@@ -241,8 +241,9 @@ FLUSH PRIVILEGES;
 }
 ```
 
-- **Шапка LIMIS:** цвет фона `.site-header` / `.limis-header` составляет `#24578A` с нижней рамкой `1px solid #1d4b77`.
-- **Типографика:** шрифты `'Montserrat'`, `'Lato'`, Arial, sans-serif.
+- **Шапка LIMIS:** цвет фона `.limis-header` составляет `#24588d` (без нижней рамки, плоский переключатель `ET | RU` с вертикальным разделителем).
+- **Кнопки и акценты виджета:** основной цвет кнопок и виджетов LIMIS `#285f99` (`#194a79` при наведении), заголовки `#18324d`, рамки карточек `#dedede` / `#d7dee8`.
+- **Типографика:** шрифты `'Montserrat'`, `'Segoe UI'`, Arial, sans-serif.
 - **Фокус клавиатуры:** интерактивные элементы выделяются контуром `outline: 3px solid var(--ee-focus); outline-offset: 3px;`.
 
 ### 5.4. Определение и переключение языков
@@ -376,7 +377,7 @@ powershell -ExecutionPolicy Bypass -File bin/test.ps1
 Скрипт автоматически выполняет:
 1. Линтинг и проверку синтаксиса всех PHP-файлов (`php -l`).
 2. Проверку доступности Redis.
-3. 26 unit-тестов виджета и 2 теста Redis-клиента (`tests/widget.test.mjs`, `tests/redis.test.mjs`).
+3. 27 unit-тестов виджета и 2 теста Redis-клиента (`tests/widget.test.mjs`, `tests/redis.test.mjs`).
 4. Подъём изолированного PHP-сервера и прогон 22 интеграционных и unit-проверок API, валидатора, репозитория и безопасности админки (`tests/api.test.mjs`, `tests/admin.test.mjs`).
 
 ### 8.2. Управление записью в тестовую базу (`LIMIS_TEST_ALLOW_WRITE`)
