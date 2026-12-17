@@ -111,7 +111,7 @@ if (!AdminAuth::isPeakasutaja()) {
     // Если пользователь авторизован под другой ролью либо включён штатный режим LIMIS — отдаём 403 Forbidden
     if (AdminAuth::isAuthenticated() || $isLimis) {
         http_response_code(403);
-        $activeRole = AdminAuth::getActiveRole() ?? 'puudub';
+        $activeRole = AdminAuth::getActiveRole() ?? $T['role_missing'];
         require __DIR__ . '/tagasiside-forbidden.view.php';
         exit;
     }
