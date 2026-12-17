@@ -1,8 +1,6 @@
 :root {
     color-scheme: light;
     --ee-blue: #005aa3;
-    --ee-blue-dark: #003c75;
-    --ee-blue-soft: #eaf4ff;
     --ee-ink: #1b1f24;
     --ee-muted: #526578;
     --ee-border: #dedede;
@@ -27,15 +25,12 @@ body {
     font: 16px/1.55 'Montserrat', 'Segoe UI', Arial, sans-serif;
 }
 
-.site-header,
 .limis-header {
     background: var(--limis-header-bg);
     color: #fff;
 }
 
-.site-header-inner,
-.limis-header__inner,
-.header-inner {
+.limis-header__inner {
     width: min(1320px, 100%);
     margin: 0 auto;
     min-height: 80px;
@@ -46,9 +41,7 @@ body {
     gap: 14px;
 }
 
-.site-header #header-title,
-.limis-header__brand,
-.site-brand {
+.limis-header__brand {
     color: #fff;
     font-family: 'Montserrat', 'Segoe UI', Arial, sans-serif;
     font-size: 20px;
@@ -59,7 +52,6 @@ body {
     align-items: center;
 }
 
-.site-brand:hover,
 .limis-header__brand:hover {
     color: #fff;
     text-decoration: none;
@@ -114,26 +106,20 @@ body {
 }
 
 @media (max-width: 820px) {
-    .site-header-inner,
-    .limis-header__inner,
-    .header-inner {
+    .limis-header__inner {
         padding: 14px 16px;
         min-height: 68px;
     }
 }
 
 @media (max-width: 560px) {
-    .site-header-inner,
-    .limis-header__inner,
-    .header-inner {
+    .limis-header__inner {
         flex-direction: column;
         align-items: flex-start;
         gap: 10px;
         padding: 14px 16px;
     }
-    .site-header #header-title,
-    .limis-header__brand,
-    .site-brand {
+    .limis-header__brand {
         font-size: 19px;
     }
     .limis-header__nav {
@@ -369,16 +355,8 @@ a:focus-visible {
 }
 
 @media (max-width: 600px) {
-    .site-header-inner,
     .site-main {
         width: min(100% - 32px, 1120px);
-    }
-
-    .site-header-inner {
-        min-height: 68px;
-    }
-
-    .site-main {
         padding-top: 38px;
     }
 
