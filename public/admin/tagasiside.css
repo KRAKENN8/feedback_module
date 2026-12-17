@@ -43,15 +43,12 @@ a:hover {
     color: var(--ee-blue-dark);
 }
 
-.topbar,
 .limis-header {
     color: #fff;
     background: var(--limis-header-bg);
 }
 
-.topbar-inner,
-.limis-header__inner,
-.header-inner {
+.limis-header__inner {
     width: min(1320px, 100%);
     min-height: 80px;
     margin: 0 auto;
@@ -61,8 +58,7 @@ a:hover {
     gap: 14px;
 }
 
-.limis-header__brand,
-.brand {
+.limis-header__brand {
     display: inline-flex;
     align-items: center;
     color: #fff;
@@ -74,7 +70,6 @@ a:hover {
     white-space: nowrap;
 }
 
-.brand:hover,
 .limis-header__brand:hover {
     color: #fff;
     text-decoration: none;
@@ -95,8 +90,7 @@ a:hover {
 }
 
 .language-switch,
-.limis-header__langs,
-.language-switcher {
+.limis-header__langs {
     display: inline-flex;
     align-items: center;
     gap: 10px;
@@ -113,8 +107,7 @@ a:hover {
 }
 
 .language-switch a,
-.limis-header__langs a,
-.language-switcher a {
+.limis-header__langs a {
     background: transparent;
     color: #fff;
     width: auto;
@@ -796,7 +789,6 @@ select:hover,
 }
 
 @media (max-width: 680px) {
-    .topbar-inner,
     .limis-header__inner {
         padding: 14px 16px;
         min-height: 68px;
@@ -805,14 +797,11 @@ select:hover,
 
     .dashboard {
         width: min(100% - 28px, 1120px);
+        padding-top: 27px;
     }
 
     .topbar-label {
         display: none;
-    }
-
-    .dashboard {
-        padding-top: 27px;
     }
 
     .filter-card,

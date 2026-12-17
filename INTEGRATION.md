@@ -268,7 +268,7 @@ location ~ ^/(config|src|migrations|bin|tests)/ {
 
 ### 5.3. Дизайн-система и переменные оформления
 
-Виджет использует токены дизайн-системы LIMIS (`:host`), объявленные в [widget.css](file:///c:/Users/kraken/Downloads/limis-feedback/public/tagasiside/widget.css) внутри изолированного Shadow DOM `#limis-feedback-root`:
+Виджет использует токены дизайн-системы LIMIS (`:host`), объявленные в [public/tagasiside/widget.css](./public/tagasiside/widget.css) внутри изолированного Shadow DOM `#limis-feedback-root`:
 
 ```css
 :host {
