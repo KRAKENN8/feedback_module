@@ -9,6 +9,33 @@
 
 ---
 
+## Памятка ведущему разработчику LIMIS (обязательно перед внедрением)
+
+Ниже сведены критические технические решения и проверки на контуре заказчика, без выполнения которых модуль нельзя переводить в промышленную эксплуатацию:
+
+1. **Переведите админку в режим `limis` и проверьте структуру `$_SESSION` на тестовом сервере:**
+   - В боевом `config/config.php` обязательно задайте `'auth_mode' => 'limis'` (режим `standalone` предназначен только для локальной отладки).
+   - Под реальными учётными записями LIMIS (RIA TARA / ID-kaart / Mobile-ID / Smart-ID с ролями `Peakasutaja`, `teenistuja`, `kodanik_er` и т.п.) проверьте, в каком ключе `$_SESSION` хранится активная роль (публичный скрипт `limis_account.js` использует `active_role`; в `AdminAuth.php` по умолчанию проверяются `active_role`, `role`, `user_role` и `$_SESSION['user']['role']`) и точный строковый идентификатор роли главного администратора (`admin_roles => ['Peakasutaja']`, сравнение без учёта регистра, поддерживается префикс до `:`). При отличиях скорректируйте `session_role_keys` и `admin_roles` в `config/config.php`.
+   - Убедитесь, что `/admin/tagasiside.php` использует то же хранилище сессий и cookie-параметры, что и основной LIMIS (при отдельном поддомене настройте `session.cookie_domain`, `Secure`, `SameSite=Lax`). При пустой cookie в режиме `limis` модуль **не вызывает `session_start()`** и сразу отдаёт `403`. При необходимости задайте `'limis_home_url'` и `'limis_switch_role_url'`.
+2. **Обязательно заполните `trusted_proxies` точными IP-адресами балансировщика / Nginx:**
+   - Функция `client_ip()` (`src/bootstrap.php`) доверяет заголовкам `X-Forwarded-For` и `X-Real-IP` **только при точном совпадении** `$_SERVER['REMOTE_ADDR']` со строкой в массиве `trusted_proxies` (CIDR-маски вроде `/24` не поддерживаются — указывайте конкретные IPv4/IPv6-адреса прокси).
+   - Если `trusted_proxies` оставить пустым или указать неверный IP, все жители за прокси будут определяться как один IP самого балансировщика и быстро исчерпают общий лимит **3 отзыва в час** (`HTTP 429`). Reverse proxy при этом должен перезаписывать/очищать внешний заголовок `X-Forwarded-For` от клиента.
+3. **Обеспечьте постоянную работу Redis (fail-closed `503`) и учтите ограничения клиента:**
+   - При остановке или недоступности Redis эндпоинт `submit.php` намеренно отказывает в приёме всех ответов с кодом **HTTP 503 Service Unavailable**. Настройте службу Redis на автозапуск и мониторинг, а порт `6379` закройте файрволом.
+   - Встроенный сокетный клиент `src/RedisClient.php` работает по обычному TCP (RESP) и поддерживает только пароль `AUTH <password>` (без TLS, Redis Cluster/Sentinel и без Redis 6+ ACL `username + password`).
+4. **Учитывайте особенности реальных страниц LIMIS при подключении `widget.js`:**
+   - **Не передавайте жёсткий статический `data-lang="et"`** на страницах с клиентским переключением языка вроде `/#` (где JS меняет `<html lang>` и `localStorage('language')`): лучше не задавать `data-lang` вовсе или рендерить текущий язык с сервера. На страницах вроде `start/main.php?lang=ru` сервер оставляет `<html lang="et">`, но `widget.js` корректно выставляет русский язык, так как `?lang=` и `localStorage('language')` имеют более высокий приоритет, чем `data-lang` и `<html lang>`.
+   - **Правильно задавайте `data-page` и `data-page-key`:** в `data-page` принимаются строго 8 значений из белого списка (`home`, `eservices`, `procurement`, `property`, `account`, `appointment`, `general`, `other` — всё остальное сохраняется как `other`). Если `data-page-key` не указан, клиентский счётчик страниц в `localStorage` опирается **только на `?p=` или `location.pathname`** (остальные GET-параметры вроде `?lang=` или `?tab=` не различаются). Поэтому на многоэкранных PHP-страницах на одном пути (например, `start/main.php?...`) и в SPA-вкладках явно задавайте разный `data-page-key` или вызывайте `window.LimisFeedback?.setPage('...')`.
+   - **Критические операции (`data-critical` / `setCritical`):** не размещайте `<script>` на страницах редиректов авторизации (`auth_start.php`, TARA, ID-kaart, Smart-ID, Mobile-ID), подписания и онлайн-оплаты, либо выставляйте `data-critical="1"` / вызывайте `window.LimisFeedback?.setCritical(true)` до окончания/отмены операции (`setCritical(false)`).
+   - **Проверка на старый скрипт опроса:** перед включением модуля проверьте закрытые и открытые шаблоны LIMIS на наличие прежнего скрипта обратной связи (например, с ключом `localStorage` `limis_fb_snooze_until`) и отключите его во избежание дублирования кнопок/баннеров.
+   - **Отсутствие конфликта с `? Abi`:** кнопка и автоприглашение модуля вынесены в **левый нижний угол** (`left: 16px`) и изолированы в Shadow DOM (`#limis-feedback-root`), чтобы не перекрывать штатный `#support-widget` справа внизу.
+5. **Разделение файлов при деплое, запрет доступа к служебным каталогам и проверка TTL сессии:**
+   - В webroot LIMIS переносите **только** `public/tagasiside/` и `public/admin/`. Папки `src/`, `config/`, `migrations/001_install.sql` и `bin/purge.php` разместите вне webroot (при нестандартном пути укажите `LF_CONFIG`).
+   - **Не перезаписывайте** существующие корневые файлы LIMIS (`index.php`, `site.css`, `robots.txt`, `.htaccess`) и **не выкладывайте** в production стендовые файлы `bin/seed.php`, `bin/clean-tests.php`, `tests/`. Закройте HTTP-доступ к `config/`, `src/`, `migrations/`, `bin/`, `tests/` в конфигурации Nginx/Apache и включите `display_errors = Off`.
+   - После выкладки на тестовый сервер LIMIS проверьте, что вызовы `token.php` и `submit.php` (не использующие `session_start()`) не сбивают и не продлевают неожиданно таймер жизни сессии LIMIS (`ttl.js` / `redis_ttl.php`).
+
+---
+
 ## 1. Архитектура и схема работы
 
 Модуль спроектирован как полностью автономный встраиваемый сервис без внешних облачных зависимостей.
@@ -54,6 +81,7 @@
 | `public/admin/tagasiside-forbidden.view.php` | Экран HTTP 403 Forbidden при нехватке роли `Peakasutaja`. |
 | `public/admin/tagasiside.css`, `tagasiside.js` | Стили административной панели и клиентские обработчики фильтрации. |
 | `src/AdminAuth.php` | Модуль аутентификации: сквозная сессия LIMIS (`auth_mode => 'limis'`) и автономный режим. |
+| `src/FeedbackRepository.php` | Выборка и агрегация метрик дашборда, фильтрация и экспорт в CSV. |
 | `src/bootstrap.php` | Инициализация окружения, подключение к БД, Redis-клиент, извлечение IP с учётом прокси. |
 | `src/RedisClient.php` | Легковесный сокетный RESP-клиент Redis для атомарного rate limiting без сторонних расширений. |
 | `src/FeedbackValidator.php` | Валидатор и нормализатор полей входящего отзыва. |
@@ -61,11 +89,12 @@
 | `config/config.example.php` | Пример рабочей конфигурации модуля. |
 | `migrations/001_install.sql` | Создание таблиц `limis_tagasiside` и `limis_tagasiside_nonce`. |
 | `migrations/001_rollback.sql` | Скрипт отката и полного удаления таблиц модуля. |
-| `bin/purge.php` | CLI-скрипт регламентной очистки данных (180 дней). |
-| `bin/seed.php` | Генератор синтетических тестовых отзывов для локальной разработки. |
-| `bin/clean-tests.php` | Скрипт очистки БД от тестовых и сгенерированных записей. |
+| `bin/purge.php` | CLI-скрипт регламентной очистки данных (по умолчанию 180 дней). |
+| `bin/seed.php` | *(Только стенд)* Генератор синтетических тестовых отзывов для локальной разработки. |
+| `bin/clean-tests.php` | *(Только стенд)* Скрипт очистки БД от тестовых и сгенерированных записей. |
 | `bin/test.ps1` | Скрипт автоматизированного прогона всех unit- и integration-тестов. |
-| `public/index.php`, `site.css` | Локальная тестовая страница электронных услуг в стиле LIMIS для отладки виджета. |
+| `public/index.php`, `site.css` | *(Только локальный стенд)* Демо-страница в стиле LIMIS. **Не копировать в корень production LIMIS.** |
+| `TEST_REPORT.md` | Отчёт о выполненных и ожидающих контурной приёмки проверках по ТЗ. |
 
 ---
 
@@ -84,7 +113,7 @@
 
 ### 4.1. Размещение файлов вне публичного корня (Web Root)
 
-Для исключения утечки служебных файлов размещайте проект так, чтобы корень веб-сервера указывал строго на каталог `public/`:
+Для исключения утечки служебных файлов размещайте проект так, чтобы корень веб-сервера указывал строго на публичные каталоги модуля (а при встраивании в существующий LIMIS переносите только папки `tagasiside/` и `admin/`, не затрагивая корневые `index.php`, `site.css`, `robots.txt` и `.htaccess` самого LIMIS):
 
 ```text
 /srv/limis-feedback/              <-- Вне DocumentRoot
@@ -93,13 +122,14 @@
   ├── src/
   ├── migrations/
   ├── bin/
-  └── public/                     <-- DocumentRoot веб-сервера
-      ├── admin/
-      ├── tagasiside/
-      ├── index.php
-      ├── site.css
-      └── robots.txt
+  │   └── purge.php               <-- Регламентная очистка
+  └── public/                     <-- Публичные каталоги модуля для интеграции в webroot LIMIS
+      ├── admin/                  <-- Панель администратора (/admin/tagasiside.php)
+      └── tagasiside/             <-- Виджет и публичный API (/tagasiside/*)
 ```
+
+> [!WARNING]
+> Файлы `public/index.php`, `public/site.css`, `public/robots.txt`, `.htaccess`, `bin/seed.php`, `bin/clean-tests.php` и `tests/` предназначены только для автономного локального стенда. **Не переносите их поверх существующего корня LIMIS.**
 
 Папки `config/`, `src/`, `migrations/`, `bin/` и `tests/` категорически запрещено отдавать веб-сервером напрямую.
 
@@ -147,18 +177,23 @@ FLUSH PRIVILEGES;
 3. Заполните параметры в `config/config.php`:
    ```php
    return [
-       'dsn'            => 'mysql:host=127.0.0.1;dbname=limis_feedback;charset=utf8mb4',
-       'db_user'        => 'limis_feedback_app',
-       'db_pass'        => 'ВашНадежныйПарольБД',
-       'secret'         => 'СгенерированнаяHexСтрока64Символа',
-       'auth_mode'      => 'limis',       // 'limis' для интеграции с сессией LIMIS, 'standalone' для тестов
-       'admin_hash'     => '',            // Используется только в режиме standalone
-       'trusted_proxies'=> ['127.0.0.1'], // IP-адреса балансировщиков и reverse proxy
-       'redis_enabled'  => true,
-       'redis_host'     => '127.0.0.1',
-       'redis_port'     => 6379,
-       'redis_pass'     => null,          // Пароль Redis при наличии
-       'redis_timeout'  => 1.5,
+       'dsn'                   => 'mysql:host=127.0.0.1;dbname=limis_feedback;charset=utf8mb4',
+       'db_user'               => 'limis_feedback_app',
+       'db_pass'               => 'ВашНадежныйПарольБД',
+       'secret'                => 'СгенерированнаяHexСтрока64Символа',
+       'auth_mode'             => 'limis',       // 'limis' для интеграции с сессией LIMIS, 'standalone' для тестов
+       'admin_hash'            => '',            // Используется только в режиме standalone
+       'admin_roles'           => ['Peakasutaja'],
+       'session_role_keys'     => ['active_role', 'role', 'user_role'],
+       'limis_home_url'        => '/',
+       'limis_switch_role_url' => '',            // Опциональная ссылка на смену роли в LIMIS
+       'retention_days'        => 180,           // Срок хранения детальных ответов в днях
+       'trusted_proxies'       => ['127.0.0.1'], // IP-адреса балансировщиков и reverse proxy
+       'redis_enabled'         => true,
+       'redis_host'            => '127.0.0.1',
+       'redis_port'            => 6379,
+       'redis_pass'            => null,          // Пароль Redis при наличии
+       'redis_timeout'         => 1.5,
    ];
    ```
 
@@ -167,15 +202,28 @@ FLUSH PRIVILEGES;
 ### 4.5. Подсистема Rate Limiting в Redis
 
 Ограничение частоты отправок обслуживается через Redis (не более 3 успешно принятых ответов в час с одного источника).
-- Ключи формируются как `limis:rate:v2:<hmac_ip>`, где IP-адрес маскируется с солью из `secret` и имеет TTL 3600 секунд.
-- При отказе или недоступности службы Redis публичный endpoint `submit.php` завершает запрос с **HTTP 503 Service Unavailable** (fail-closed защита от флуда в аварийном режиме).
+- Ключи формируются как `lf:rate:v2:r:<hmac_ip>`, где IP-адрес маскируется с солью из `secret` и имеет TTL 3600 секунд.
+- При отказе или недоступности службы Redis публичный endpoint `submit.php` завершает запрос с **HTTP 503 Service Unavailable** (fail-closed защита от флуда в аварийном режиме), поэтому для службы Redis необходимо настроить автоперезапуск и мониторинг.
+- Встроенный сокетный клиент `src/RedisClient.php` не поддерживает TLS, кластеризацию и Redis 6+ ACL вида `username + password` (поддерживается только обычный TCP и пароль `AUTH <password>`). Сетевой доступ к порту `6379` должен быть ограничен локальным интерфейсом или доверенной внутренней подсетью.
 
-### 4.6. Настройки веб-сервера и PHP для промышленного контура
+### 4.6. Настройки веб-сервера, PHP и reverse proxy для промышленного контура
 
 В конфигурации PHP (`php.ini` / пул PHP-FPM):
 - `display_errors = Off` — исключает утечку системной информации и SQL-ошибок посетителям;
 - `log_errors = On` — запись ошибок в закрытый системный журнал;
 - `error_log = /var/log/php/limis_feedback_error.log` (вне каталога сайта).
+
+В конфигурации Nginx / Apache дополнительно убедитесь, что прямой HTTP-доступ к каталогам `config/`, `src/`, `migrations/`, `bin/`, `tests/` запрещён (если проект случайно размещён внутри общего каталога), например в Nginx:
+```nginx
+location ~ ^/(config|src|migrations|bin|tests)/ {
+    deny all;
+    return 403;
+}
+```
+
+Если бэкенд работает за балансировщиком или reverse proxy:
+- внесите **точные IP-адреса** (IPv4/IPv6 без масок `/24`) всех прокси-узлов в массив `'trusted_proxies'` в `config/config.php`;
+- настройте прокси так, чтобы клиентский заголовок `X-Forwarded-For` не принимался напрямую от недоверенных клиентов без перезаписи (в `src/bootstrap.php` при доверенном `REMOTE_ADDR` берётся первый IP из `X-Forwarded-For`, а при его отсутствии `X-Real-IP`).
 
 ---
 
@@ -183,67 +231,84 @@ FLUSH PRIVILEGES;
 
 ### 5.1. Подключение стилей и скрипта
 
-Для наилучшей производительности подключайте CSS в `<head>`, а JavaScript с атрибутом `defer` перед закрывающим тегом `</body>`:
+Для наилучшей производительности подключайте CSS в `<head>` (как предзагрузку — `widget.js` автоматически переиспользует этот же `href` внутри изолированного Shadow DOM) и JavaScript с атрибутом `defer` перед закрывающим тегом `</body>`:
 
 ```html
-<!-- В блоке <head> страницы -->
+<!-- В блоке <head> страницы (опционально для предзагрузки, поддерживается ?v=...) -->
 <link rel="stylesheet" href="/tagasiside/widget.css">
 
 <!-- В нижней части страницы перед </body> -->
 <script
   defer
   src="/tagasiside/widget.js"
-  data-lang="et"
   data-page="eservices"
   data-page-key="service-catalog"
   data-invite-after-seconds="45"
   data-invite-min-pages="2"></script>
 ```
 
-Файлы `widget.js`, `widget.css`, `token.php` и `submit.php` должны размещаться в одном каталоге (`/tagasiside/`), так как скрипт автоматически вычисляет адреса API относительно своего собственного URL.
+Файлы `widget.js`, `widget.css`, `token.php` и `submit.php` должны размещаться в одном каталоге (`/tagasiside/`), так как скрипт автоматически вычисляет адреса API и CSS относительно своего собственного URL.
+
+> [!NOTE]
+> Кнопка виджета размещается в **левом нижнем углу** (`left: 16px; bottom: 16px`), а автоприглашение всплывает над ней (`bottom: 72px`), чтобы не пересекаться со штатным виджетом поддержки `? Abi` (`#support-widget`) в правом нижнем углу `start/main.php`. Виджет изолирован в Shadow DOM (`#limis-feedback-root`) и защищён от глобальных стилей Bootstrap / Semantic UI.
 
 ### 5.2. Параметры конфигурации виджета (HTML data-атрибуты)
 
 | Атрибут | Значение по умолчанию | Описание |
 |---|---|---|
-| `data-lang` | `'et'` | Начальный язык интерфейса виджета (`'et'` или `'ru'`). |
-| `data-page` | `''` | Системная категория раздела для сохранения в БД (`page_group`). Допустимы только категории из белого списка `bootstrap.php`. |
-| `data-page-key` | `''` | Уникальный статический идентификатор страницы. Используется **исключительно локально в браузере** для подсчёта числа посещённых страниц и никогда не отправляется на сервер. |
-| `data-invite-after-seconds`| `45` | Время активного пребывания на сайте (в секундах) до показа автоматического приглашения. |
+| `data-lang` | `'et'` *(резерв)* | Явно заданный язык тега скрипта (`'et'` или `'ru'`). На страницах с клиентским переключением языка вроде `/#` рекомендуется **не задавать** статически, чтобы не перебивать `<html lang="ru">` до первого сохранения `localStorage('language')`. |
+| `data-page` | `''` (`'other'`) | Системная категория раздела для сохранения в БД (`page_group`). Допустимы строго 8 значений из `ENUMS['page_group']` в `src/bootstrap.php`: `home`, `eservices`, `procurement`, `property`, `account`, `appointment`, `general`, `other`. Любые иные значения приводятся к `other`. |
+| `data-page-key` | `''` | Уникальный статический идентификатор страницы. Используется **исключительно локально в браузере** (`localStorage` `lf_pages`) для подсчёта числа посещённых страниц и никогда не отправляется на сервер. Если не задан, скрипт берёт только GET-параметр `?p=` или `location.pathname` (иные GET-параметры не учитываются). |
+| `data-invite-after-seconds`| `45` | Время активного пребывания на сайте (в секундах) до показа автоматического приглашения (пауза при `document.hidden === true`). |
 | `data-invite-min-pages` | `2` | Минимальное число уникальных страниц (`data-page-key`), которое должен посетить пользователь перед показом приглашения. |
-| `data-critical` | `0` | Флаг `1` отключает показ автоматического приглашения (используется на формах ввода данных, подаче заявлений, оплате). |
+| `data-critical` | `0` | Флаг `1` отключает показ автоматического приглашения (используется на формах ввода данных, подаче заявлений, подписании, авторизации, оплате). |
+
+> [!TIP]
+> Перед подключением виджета на авторизованных страницах LIMIS проверьте, не загружается ли на них устаревший/черновой скрипт опроса (например, использующий ключ `localStorage` `limis_fb_snooze_until`), и отключите старый скрипт перед включением `/tagasiside/widget.js`.
 
 ### 5.3. Дизайн-система и переменные оформления
 
-Виджет использует официальные токены дизайн-системы LIMIS (`:root`), объявленные в [widget.css](file:///c:/Users/kraken/Downloads/limis-feedback/public/tagasiside/widget.css):
+Виджет использует токены дизайн-системы LIMIS (`:host`), объявленные в [public/tagasiside/widget.css](./public/tagasiside/widget.css) внутри изолированного Shadow DOM `#limis-feedback-root`:
 
 ```css
-:root {
-    --ee-blue: #005aa3;       /* Основной синий цвет кнопок и ссылок */
-    --ee-blue-dark: #003c75;  /* Тёмно-синий цвет активных состояний и hover */
-    --ee-blue-soft: #eaf4ff;  /* Светло-синий фон второстепенных кнопок */
-    --ee-ink: #1b1f24;        /* Основной цвет текста */
-    --ee-muted: #5b6673;      /* Вспомогательный текст и подсказки */
-    --ee-border: #d8e0e8;     /* Рамки полей и разделители */
-    --ee-bg: #f5f7fa;         /* Фоновый цвет */
-    --ee-white: #ffffff;      /* Белый фон карточки диалога */
-    --ee-focus: #ffcc00;      /* Высококонтрастный цвет рамки фокуса */
+:host {
+    all: initial;
+    display: block;
+    font: 15px/1.4 'Montserrat', 'Segoe UI', Arial, sans-serif;
+    color: #1b1f24;
+    --ee-blue: #005aa3;
+    --ee-blue-dark: #003c75;
+    --ee-blue-soft: #eaf4ff;
+    --ee-ink: #1b1f24;
+    --ee-muted: #526578;
+    --ee-border: #d7dee8;
+    --ee-bg: #f5f7fa;
+    --ee-white: #ffffff;
+    --ee-focus: #ffcc00;
+    --limis-primary: #285f99;
+    --limis-primary-hover: #194a79;
+    --limis-navy: #18324d;
+    --limis-tile: #f3f3f3;
+    --limis-tile-border: #eef0f2;
+    --limis-control-border: #bfd0e4;
 }
 ```
 
-- **Шапка LIMIS:** цвет фона `.site-header` / `.limis-header` составляет `#24578A` с нижней рамкой `1px solid #1d4b77`.
-- **Типографика:** шрифты `'Montserrat'`, `'Lato'`, Arial, sans-serif.
+- **Шапка LIMIS (в админ-панели):** цвет фона `.limis-header` составляет `#24588d` (высота `80px`, без нижней рамки, плоский переключатель `ET | RU` с вертикальным разделителем).
+- **Кнопки и акценты виджета:** основной цвет кнопок LIMIS `#285f99` (`#194a79` при наведении), заголовки `#18324d`, карточки вариантов `#f3f3f3` с рамкой `#eef0f2` и контролами `#bfd0e4`, предупреждение о ПДн `#fff9df` / `#e9dfa9`.
+- **Типографика и размеры:** `'Montserrat'`, `'Segoe UI'`, Arial, sans-serif; все отступы и размеры заданы в `px`, чтобы глобальный `html { font-size: 14px; }` из Semantic UI не искажал пропорции виджета.
 - **Фокус клавиатуры:** интерактивные элементы выделяются контуром `outline: 3px solid var(--ee-focus); outline-offset: 3px;`.
 
 ### 5.4. Определение и переключение языков
 
 Виджет автоматически согласует язык интерфейса со схемой LIMIS:
 1. **Приоритет выбора языка:**
-   - Параметр в URL адресной строки: `?lang=et` или `?lang=ru`.
-   - Значение в локальном хранилище: `localStorage.getItem('language')`.
-   - Атрибут тега скрипта: `data-lang="et"` / `data-lang="ru"`.
+   - Параметр в URL адресной строки: `?lang=et` или `?lang=ru` (при наличии обновляет `localStorage`).
+   - Значение в локальном хранилище: `localStorage.getItem('language')` (сохранённый выбор пользователя LIMIS не перезаписывается дефолтным `data-lang`).
+   - Атрибут тега скрипта: `data-lang="et"` / `data-lang="ru"` (на страницах с клиентским переключением языка вроде `/#` рекомендуется не задавать статический `data-lang`, чтобы не перебивать `<html lang>` при первом визите).
    - Атрибут документа: `<html lang="ru">`.
-2. **Синхронизация:** при переключении языка виджет автоматически обновляет `localStorage.setItem('language', lang)`.
+   - Значение по умолчанию: `'et'`.
+2. **Синхронизация:** при явном переключении через `?lang=`, `LimisFeedback.setLanguage()` или при клиентском изменении атрибута `<html lang>` (`MutationObserver`, как на `/#`) виджет автоматически обновляет `localStorage.setItem('language', lang)`, кнопку и открытое приглашение.
 
 ### 5.5. Программный JavaScript API (`window.LimisFeedback`)
 
@@ -261,10 +326,10 @@ window.LimisFeedback?.setCritical(true);  // Начало заполнения �
 window.LimisFeedback?.setCritical(false); // Завершение операции / отмена
 ```
 
-Также поддерживаются эквивалентные события DOM:
-- `window.dispatchEvent(new CustomEvent('limis-feedback:lang', { detail: 'ru' }));`
-- `window.dispatchEvent(new CustomEvent('limis-feedback:page', { detail: 'step-2' }));`
-- `window.dispatchEvent(new CustomEvent('limis-feedback:critical', { detail: true }));`
+Также поддерживаются эквивалентные события DOM (принимается как строковое/булево значение в `detail`, так и объект):
+- `window.dispatchEvent(new CustomEvent('limis-feedback:lang', { detail: 'ru' }));` (или `{ detail: { lang: 'ru' } }`)
+- `window.dispatchEvent(new CustomEvent('limis-feedback:page', { detail: 'step-2' }));` (или `{ detail: { page: 'step-2' } }`)
+- `window.dispatchEvent(new CustomEvent('limis-feedback:critical', { detail: true }));` (или `{ detail: { active: true } }`)
 
 ### 5.6. Настройка Reverse Proxy и заголовков CSP
 
@@ -293,10 +358,10 @@ location /tagasiside/ {
 Доступ к странице `/admin/tagasiside.php` и выгрузке CSV разрешён только пользователям с ролью **`Peakasutaja`**.
 
 Проверка прав централизована в компоненте `src/AdminAuth.php`:
-- При значении `'auth_mode' => 'limis'` в `config.php` модуль не отображает форму логина, а инспектирует текущую сессию PHP, запущенную родительской системой LIMIS.
-- Проверяются сессионные переменные:
+- При значении `'auth_mode' => 'limis'` в `config.php` модуль не отображает форму логина, не создаёт анонимную сессию при отсутствии сессионной cookie, не удаляет родительскую сессию LIMIS кнопкой выхода и инспектирует текущую сессию PHP, запущенную приложением LIMIS.
+- Проверяются сессионные переменные (список настраивается в `session_role_keys`):
   - `$_SESSION['active_role']` (штатный ключ LIMIS);
-  - `$_SESSION['role']`, `$_SESSION['user']['role']`, `$_SESSION['user_role']`.
+  - `$_SESSION['role']`, `$_SESSION['user_role']`, `$_SESSION['user']['role']`.
 - Сопоставление роли выполняется регистронезависимо (`peakasutaja`, `Peakasutaja`), а также поддерживает префиксы (например, `peakasutaja:100`).
 
 ### 6.2. Поведение при отказе в доступе (HTTP 403 Forbidden)
@@ -365,8 +430,8 @@ powershell -ExecutionPolicy Bypass -File bin/test.ps1
 Скрипт автоматически выполняет:
 1. Линтинг и проверку синтаксиса всех PHP-файлов (`php -l`).
 2. Проверку доступности Redis.
-3. 22 unit-теста виджета и Redis-клиента (`tests/widget.test.mjs`, `tests/redis.test.mjs`).
-4. Подъём изолированного PHP-сервера и прогон 19 интеграционных тестов API и безопасности админки (`tests/api.test.mjs`, `tests/admin.test.mjs`).
+3. 27 unit-тестов виджета и 2 теста Redis-клиента (`tests/widget.test.mjs`, `tests/redis.test.mjs`).
+4. Подъём изолированного PHP-сервера и прогон 22 интеграционных и unit-проверок API, валидатора, репозитория и безопасности админки (`tests/api.test.mjs`, `tests/admin.test.mjs`).
 
 ### 8.2. Управление записью в тестовую базу (`LIMIS_TEST_ALLOW_WRITE`)
 
@@ -390,10 +455,12 @@ php bin/clean-tests.php
 1. Запрос `GET /tagasiside/token.php` возвращает HTTP 200, JSON `{token: "..."}` и заголовок `Cache-Control: no-store`.
 2. Запрос `GET /tagasiside/submit.php` отклоняется со статусом `405 Method Not Allowed`.
 3. Отправка корректного отзыва через виджет возвращает `200 OK` и сохраняет запись в MariaDB.
-4. Превышение лимита в 3 ответа за час с одного IP блокируется со статусом `429 Too Many Requests`.
+4. За балансировщиком/прокси (`trusted_proxies`) два разных пользователя не разделяют общий лимит, а превышение 3 ответов за час с одного IP блокируется со статусом `429 Too Many Requests`.
 5. При остановленной службе Redis эндпоинт отправки возвращает `503 Service Unavailable`.
-6. Обращение к `/admin/tagasiside.php` без роли `Peakasutaja` блокируется с `HTTP 403 Forbidden`.
-7. Запуск `php bin/purge.php` завершается с кодом `0` и выводит количество очищенных строк.
+6. Обращение к `/admin/tagasiside.php` без сессии или без роли `Peakasutaja` в режиме `limis` блокируется с `HTTP 403 Forbidden` (без формы пароля и без создания новой сессии).
+7. Вызовы `token.php` и `submit.php` не сбивают и не нарушают механизм TTL активной сессии LIMIS (`ttl.js` / `redis_ttl.php`).
+8. На страницах LIMIS отсутствует прежний конкурирующий виджет (ключ `limis_fb_snooze_until`), а кнопка модуля в левом нижнем углу не конфликтует с `#support-widget` (`? Abi`).
+9. Запуск `php bin/purge.php` завершается с кодом `0` и выводит количество очищенных строк.
 
 ---
 
@@ -407,3 +474,32 @@ mariadb limis_feedback < migrations/001_rollback.sql
 
 > [!CAUTION]
 > Скрипт `001_rollback.sql` безвозвратно удаляет таблицы `limis_tagasiside` и `limis_tagasiside_nonce`. Перед запуском убедитесь в наличии резервной копии.
+
+---
+
+## 10. Описание структуры таблиц базы данных
+
+### 10.1. Таблица `limis_tagasiside` (основные отзывы)
+
+Кодировка: `utf8mb4`, движок: `InnoDB`, срок хранения: `retention_days` (по умолчанию 180 дней).
+
+| Столбец | Тип и ограничения | Допустимые значения / Назначение |
+|---|---|---|
+| `id` | `INT UNSIGNED AUTO_INCREMENT PRIMARY KEY` | Уникальный номер ответа. |
+| `created_at` | `DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP` | Дата и время сохранения ответа (индексируется). |
+| `lang` | `ENUM('et','ru') NOT NULL` | Язык интерфейса, на котором заполнен опрос. |
+| `purpose` | `ENUM('eservices','procurement','property','account','appointment','other') NOT NULL` | Цель посещения LIMIS (Вопрос 1). |
+| `completed` | `ENUM('yes','partial','no','none') NOT NULL` | Удалось ли достичь цели (Вопрос 2). |
+| `ease_rating` | `TINYINT UNSIGNED NOT NULL` (`CHECK (ease_rating BETWEEN 1 AND 5)`) | Оценка удобства от 1 до 5 (Вопрос 3). |
+| `difficulty` | `ENUM('search','application','ui','mobile','speed','none','other') NULL` | Что вызвало затруднения (Вопрос 4, необязательный). |
+| `comment` | `VARCHAR(500) NULL` | Текстовый комментарий до 500 символов (Вопрос 5, необязательный). |
+| `page_group` | `ENUM('home','eservices','procurement','property','account','appointment','general','other') NULL` | Предопределённая категория публичного раздела (без URL и параметров). |
+
+Индексы: `idx_created (created_at)`, `idx_created_lang (created_at, lang)`.
+
+### 10.2. Таблица `limis_tagasiside_nonce` (защита от повторной отправки)
+
+| Столбец | Тип и ограничения | Назначение |
+|---|---|---|
+| `nonce` | `CHAR(32) PRIMARY KEY` | 32-символьный hex-идентификатор одноразового токена. |
+| `expires_at` | `DATETIME NOT NULL` | Время истечения окна действия токена (`NOW() + 2 HOUR`), индексируется для очистки в `bin/purge.php`. |

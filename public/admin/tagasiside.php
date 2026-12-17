@@ -7,25 +7,41 @@ declare(strict_types=1);
  *
  * Обеспечивает:
  * - Проверку прав доступа: исключительно для роли Peakasutaja.
- * - Поддержку режимов авторизации: штатный LIMIS ($_SESSION['active_role']) и автономный (standalone по паролю).
- * - Фильтрацию данных по временным интервалам (7, 30, 90, 180 дней) и языку отзыва.
- * - Расчёт ключевых метрик: общее число ответов, средняя оценка, распределения по категориям.
+ * - Поддержку режимов авторизации: штатный LIMIS (существующая сессия) и автономный (standalone по паролю).
+ * - Фильтрацию данных по периоду (7, 30, 90, 180 дней), языку отзыва и разделу портала.
+ * - Расчёт метрик и распределений через FeedbackRepository.
  * - Защищённый экспорт в CSV (экранирование формул, разделитель ';', UTF-8 с BOM).
  */
 
 require __DIR__ . '/../../src/bootstrap.php';
 
+$isLimis = AdminAuth::isLimisMode();
+$isSecure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+    || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+
 if (session_status() === PHP_SESSION_NONE) {
-    session_set_cookie_params([
-        'httponly' => true,
-        'samesite' => 'Strict',
-    ]);
-    session_start();
+    if ($isLimis) {
+        // В режиме LIMIS подключаемся только к уже существующей сессии,
+        // не создавая пустые анонимные сессии и не переопределяя параметры cookie LIMIS.
+        if (!empty($_COOKIE[session_name()])) {
+            session_start();
+        }
+    } else {
+        session_set_cookie_params([
+            'httponly' => true,
+            'samesite' => 'Strict',
+            'secure' => $isSecure,
+        ]);
+        session_start();
+    }
 }
 
-$ui = $_GET['ui'] ?? ($_SESSION['ui'] ?? 'et');
+$sessionActive = session_status() === PHP_SESSION_ACTIVE;
+$ui = $_GET['ui'] ?? ($sessionActive ? ($_SESSION['ui'] ?? 'et') : 'et');
 $ui = in_array($ui, ['et', 'ru'], true) ? $ui : 'et';
-$_SESSION['ui'] = $ui;
+if ($sessionActive) {
+    $_SESSION['ui'] = $ui;
+}
 
 $translations = require __DIR__ . '/../../src/i18n/admin.php';
 $T = $translations[$ui];
@@ -33,11 +49,14 @@ $T = $translations[$ui];
 /**
  * Безопасное экранирование строк для вывода в HTML.
  */
-$h = fn($s) => htmlspecialchars((string)$s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-$csrf = $_SESSION['csrf'] ??= bin2hex(random_bytes(16));
+$h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+$csrf = $sessionActive ? ($_SESSION['csrf'] ??= bin2hex(random_bytes(16))) : '';
 
-// Обработка выхода из сессии
-if (isset($_POST['logout']) && hash_equals($csrf, (string)($_POST['csrf'] ?? ''))) {
+$limisHomeUrl = (string)(cfg()['limis_home_url'] ?? '/');
+$limisSwitchRoleUrl = (string)(cfg()['limis_switch_role_url'] ?? '');
+
+// Выход из автономной сессии (только в режиме standalone)
+if (!$isLimis && isset($_POST['logout']) && $csrf !== '' && hash_equals($csrf, (string)($_POST['csrf'] ?? ''))) {
     $logoutUi = $ui;
     AdminAuth::logout();
     session_destroy();
@@ -45,21 +64,42 @@ if (isset($_POST['logout']) && hash_equals($csrf, (string)($_POST['csrf'] ?? '')
     exit;
 }
 
-// Авторизация администратора по паролю (в автономном режиме / standalone)
-if (AdminAuth::getAuthMode() === 'standalone' && isset($_POST['password'])) {
-    if (
-        hash_equals($csrf, (string)($_POST['csrf'] ?? ''))
-        && cfg()['admin_hash']
-        && password_verify((string)$_POST['password'], cfg()['admin_hash'])
+// Авторизация администратора по паролю с базовой защитой от перебора (в режиме standalone)
+$loginRateLimited = false;
+if (!$isLimis && isset($_POST['password'])) {
+    $now = time();
+    $windowSeconds = 900;
+    $maxAttempts = 5;
+    $attempts = array_values(array_filter(
+        is_array($_SESSION['lf_login_failures'] ?? null) ? $_SESSION['lf_login_failures'] : [],
+        static fn($ts): bool => is_int($ts) && ($now - $ts) < $windowSeconds
+    ));
+
+    if (count($attempts) >= $maxAttempts) {
+        $loginRateLimited = true;
+        $err = true;
+    } elseif (
+        $csrf !== ''
+        && hash_equals($csrf, (string)($_POST['csrf'] ?? ''))
+        && !empty(cfg()['admin_hash'])
+        && password_verify((string)$_POST['password'], (string)cfg()['admin_hash'])
     ) {
+        unset($_SESSION['lf_login_failures']);
         session_regenerate_id(true);
         AdminAuth::setSessionRole(AdminAuth::ROLE_PEAKASUTAJA);
         $_SESSION['csrf'] = bin2hex(random_bytes(16));
-        header('Location: tagasiside.php');
+        header('Location: tagasiside.php?ui=' . $ui);
         exit;
+    } else {
+        $attempts[] = $now;
+        $_SESSION['lf_login_failures'] = $attempts;
+        $err = true;
     }
-    $err = true;
 }
+
+// Безопасные заголовки для защиты от MIME-sniffing и Clickjacking
+header('X-Content-Type-Options: nosniff');
+header('X-Frame-Options: SAMEORIGIN');
 
 // Проверка прав на сервере: доступ разрешён исключительно роли Peakasutaja
 if (!AdminAuth::isPeakasutaja()) {
@@ -68,11 +108,10 @@ if (!AdminAuth::isPeakasutaja()) {
         exit('Forbidden');
     }
 
-    // Если пользователь уже авторизован под другой ролью (напр. kasutaja/teenistuja или kodanik_er)
-    // или если включён штатный режим LIMIS, отдаём 403 Forbidden с пояснением
-    if (AdminAuth::isAuthenticated() || AdminAuth::getAuthMode() === 'limis') {
+    // Если пользователь авторизован под другой ролью либо включён штатный режим LIMIS — отдаём 403 Forbidden
+    if (AdminAuth::isAuthenticated() || $isLimis) {
         http_response_code(403);
-        $activeRole = AdminAuth::getActiveRole() ?? 'puudub';
+        $activeRole = AdminAuth::getActiveRole() ?? $T['role_missing'];
         require __DIR__ . '/tagasiside-forbidden.view.php';
         exit;
     }
@@ -82,79 +121,53 @@ if (!AdminAuth::isPeakasutaja()) {
     exit;
 }
 
-// Параметры фильтрации: период в днях
+// Параметры фильтрации: период, язык ответа и категория страницы
 $days = (int)($_GET['days'] ?? 30);
-if (!in_array($days, [7, 30, 90, 180], true)) {
+if (!in_array($days, FeedbackRepository::ALLOWED_DAYS, true)) {
     $days = 30;
 }
 
-// Параметры фильтрации: язык ответа
-$lang = in_array($_GET['lang'] ?? '', ['et', 'ru'], true) ? $_GET['lang'] : '';
-$w = 'created_at>=DATE_SUB(NOW(),INTERVAL ' . $days . ' DAY)' . ($lang ? ' AND lang=?' : '');
-$a = $lang ? [$lang] : [];
-
-/**
- * Подготовленный SQL-запрос с автоматическим выполнением.
- */
-$q = function (string $sql, array $p = []) {
-    $s = db()->prepare($sql);
-    $s->execute($p);
-    return $s;
-};
-
-// Безопасные заголовки для защиты от MIME-sniffing и Clickjacking
-header('X-Content-Type-Options: nosniff');
-header('X-Frame-Options: SAMEORIGIN');
+$lang = in_array($_GET['lang'] ?? '', ENUMS['lang'], true) ? (string)$_GET['lang'] : '';
+$pageGroup = in_array($_GET['page_group'] ?? '', ENUMS['page_group'], true) ? (string)$_GET['page_group'] : '';
 
 // Экспорт отзывов в формате CSV
 if (isset($_GET['csv'])) {
     header('Content-Type: text/csv; charset=utf-8');
     header('Content-Disposition: attachment; filename=tagasiside.csv');
 
-    $o = fopen('php://output', 'w');
-    // Добавление UTF-8 BOM для корректного открытия в Excel
-    fwrite($o, "\xEF\xBB\xBF");
-
-    // Защита от CSV Formula Injection: экранирование символов '=', '+', '-', '@', '\t', '\r'
-    $safe = fn($v) => ($v !== null && preg_match('/^[=+\-@\t\r]/', (string)$v)) ? "'" . $v : $v;
-
-    $cols = ['id', 'created_at', 'lang', 'purpose', 'completed', 'ease_rating', 'difficulty', 'comment', 'page_group'];
-    fputcsv($o, $cols, ';', '"', "\\");
-
     try {
-        $stmt = db()->prepare("SELECT " . implode(',', $cols) . " FROM limis_tagasiside WHERE $w ORDER BY id DESC");
-        $stmt->execute($a);
-        while ($row = $stmt->fetch(PDO::FETCH_NUM)) {
-            fputcsv($o, array_map($safe, $row), ';', '"', "\\");
-        }
+        FeedbackRepository::exportCsv(db(), $days, $lang, $pageGroup);
     } catch (Throwable $e) {
-        error_log('CSV export database error: ' . $e->getMessage());
+        // Если соединение с БД недоступно, всё равно формируем корректный заголовок CSV
+        error_log('CSV export connection error: ' . $e->getMessage());
+        $out = fopen('php://output', 'w');
+        if ($out !== false) {
+            fwrite($out, "\xEF\xBB\xBF");
+            fputcsv($out, FeedbackRepository::CSV_COLUMNS, ';', '"', "\\");
+        }
     }
     exit;
 }
 
-// Агрегированные метрики для дашборда
-$tot = (int)$q("SELECT COUNT(*) FROM limis_tagasiside WHERE $w", $a)->fetchColumn();
-$avg = $q("SELECT ROUND(AVG(ease_rating),2) FROM limis_tagasiside WHERE $w", $a)->fetchColumn();
-
-// Распределение ответов по категориальным столбцам
-$dist = fn($col) => $q("SELECT $col k,COUNT(*) n FROM limis_tagasiside WHERE $w AND $col IS NOT NULL GROUP BY $col ORDER BY n DESC", $a)->fetchAll(PDO::FETCH_KEY_PAIR);
+$summary = FeedbackRepository::getDashboardSummary(db(), $days, $lang, $pageGroup);
+$tot = $summary['total'];
+$avg = $summary['avg'];
+$comments = $summary['comments'];
+$commentsTotal = $summary['commentsTotal'];
 
 /**
  * Генератор горизонтальных полос статистики для дашборда.
  */
-$bars = function (array $d, int $t, string $type) use ($h, $T) {
+$bars = static function (array $d, int $t, string $type) use ($h, $T): string {
     $o = '';
     foreach ($d as $k => $n) {
         $p = $t ? round($n * 100 / $t) : 0;
-        $label = $T[$type . '_values'][$k] ?? $k;
-        $o .= '<div class="bar-row"><span class="bar-label">' . $h($label) . '</span>'
+        $label = $T[$type . '_values'][$k] ?? (string)$k;
+        $o .= '<li class="bar-row"><span class="bar-label">' . $h($label) . '</span>'
             . '<span class="bar-track"><i data-percent="' . $p . '" aria-hidden="true"></i></span>'
-            . '<b class="bar-value">' . (int)$n . ' (' . $p . '%)</b></div>';
+            . '<b class="bar-value">' . (int)$n . ' (' . $p . '%)</b></li>';
     }
-    return $o ?: '<p class="empty-state">' . $h($T['no_responses']) . '</p>';
+    return $o ? '<ul class="bar-list">' . $o . '</ul>' : '<p class="empty-state">' . $h($T['no_responses']) . '</p>';
 };
 
-// Выборка последних текстовых комментариев
-$comments = $q("SELECT created_at,lang,ease_rating,comment FROM limis_tagasiside WHERE $w AND comment IS NOT NULL ORDER BY id DESC LIMIT 100", $a)->fetchAll(PDO::FETCH_ASSOC);
 require __DIR__ . '/tagasiside-dashboard.view.php';

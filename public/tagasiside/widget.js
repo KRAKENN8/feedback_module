@@ -3,8 +3,10 @@
  *
  * Возможности:
  * - Автономная работа без внешних зависимостей (чистый JS/CSS).
- * - Определение языка: URL (?lang=ru|et) -> data-lang -> localStorage('language') -> <html> lang -> 'et'.
- * - Синхронизация языка с ключом 'language' в localStorage LIMIS.
+ * - Изоляция стилей через Shadow DOM (`#limis-feedback-root`) для защиты от CSS принимающего сайта.
+ * - Позиционирование в левом нижнем углу (без пересечения со штатным виджетом `? Abi` справа внизу).
+ * - Определение языка: URL (?lang=ru|et) -> localStorage('language') -> data-lang -> <html> lang -> 'et'.
+ * - Автоотслеживание смены <html lang> (MutationObserver) и синхронизация с ключом 'language' в localStorage LIMIS.
  * - Умное автоприглашение: показ после 45 секунд и 2 уникальных страниц (настраиваемо).
  * - Подавление показа на 30 дней после закрытия/отправки и блокировка при критических операциях.
  * - Доступность WCAG/EN 301 549: aria-modal, ловушка фокуса Tab, inert для фона, закрытие по Escape.
@@ -35,27 +37,39 @@
         try {
             const urlLang = new URL(location.href).searchParams.get('lang');
             const cleanUrlLang = urlLang ? urlLang.trim().toLowerCase() : '';
-            if (cleanUrlLang === 'ru' || cleanUrlLang === 'et') return cleanUrlLang;
+            if (cleanUrlLang === 'ru' || cleanUrlLang === 'et') {
+                return { lang: cleanUrlLang, explicit: true };
+            }
         } catch (e) {}
 
-        // 2. Explicit data-lang on script tag if specified ('ru' or 'et')
-        const dataLang = (D && D.lang ? D.lang : '').trim().toLowerCase();
-        if (dataLang === 'ru' || dataLang === 'et') return dataLang;
-
-        // 3. LIMIS localStorage field 'language' ('ru' or 'et')
+        // 2. LIMIS localStorage field 'language' ('ru' or 'et')
         const storedLang = (ls.get('language') || '').trim().toLowerCase();
-        if (storedLang === 'ru' || storedLang === 'et') return storedLang;
+        if (storedLang === 'ru' || storedLang === 'et') {
+            return { lang: storedLang, explicit: false };
+        }
+
+        // 3. Explicit data-lang on script tag if specified ('ru' or 'et')
+        const dataLang = (D && D.lang ? D.lang : '').trim().toLowerCase();
+        if (dataLang === 'ru' || dataLang === 'et') {
+            return { lang: dataLang, explicit: false };
+        }
 
         // 4. HTML document language (<html lang="ru">)
         const docLang = ((document.documentElement && document.documentElement.lang) || '').trim().toLowerCase();
-        if (docLang.startsWith('ru')) return 'ru';
+        if (docLang.startsWith('ru')) {
+            return { lang: 'ru', explicit: false };
+        }
 
-        return 'et';
+        return { lang: 'et', explicit: false };
     };
 
-    let currentLang = resolveLang();
-    // Synchronize to LIMIS localStorage 'language' key
-    ls.set('language', currentLang);
+    const resolvedLang = resolveLang();
+    let currentLang = resolvedLang.lang;
+    // Persist to LIMIS localStorage only when explicitly provided via URL or not yet set
+    const existingStoredLang = (ls.get('language') || '').trim().toLowerCase();
+    if (resolvedLang.explicit || (existingStoredLang !== 'ru' && existingStoredLang !== 'et')) {
+        ls.set('language', currentLang);
+    }
 
     let ru = currentLang === 'ru';
     const t = a => a[ru ? 1 : 0];
@@ -143,8 +157,11 @@
     const P = 'lf_pages'; // Набор посещённых уникальных страниц
     const M = 'lf_ms';    // Накопленное активное время на страницах в миллисекундах
 
-    // Подавление автоприглашения на 30 дней после отправки или закрытия
-    const sup = () => ls.set(K, String(Date.now() + 30 * 864e5));
+    // Подавление автоприглашения на 30 дней после отправки или закрытия и сброс таймера
+    const sup = () => {
+        ls.set(K, String(Date.now() + 30 * 864e5));
+        ls.set(M, '0');
+    };
     const suppressed = () => +ls.get(K) > Date.now();
 
     /**
@@ -160,6 +177,9 @@
     let crit = D.critical === '1';
     let open = false;
     let inv = null;
+    let invTitle = null;
+    let invOpenBtn = null;
+    let invDismissBtn = null;
     let last = null;
     let inertNodes = [];
 
@@ -188,24 +208,52 @@
         } catch (e) {}
     };
 
+    const host = el('div', { id: 'limis-feedback-root', lang: currentLang });
+    const root = typeof host.attachShadow === 'function' ? host.attachShadow({ mode: 'open' }) : host;
+    const getActiveEl = () => (root !== host && root.activeElement) ? root.activeElement : document.activeElement;
+
+    if (root !== host) {
+        const existingCss = typeof document.querySelector === 'function'
+            ? document.querySelector('link[rel="stylesheet"][href*="widget.css"]')
+            : null;
+        const cssHref = (existingCss && typeof existingCss.getAttribute === 'function' && existingCss.getAttribute('href'))
+            || (base + 'widget.css');
+        root.append(el('link', { rel: 'stylesheet', href: cssHref }));
+    }
+
     const btn = el('button', {
         className: 'lf-btn',
         type: 'button',
         textContent: t(X.btn)
     });
     btn.onclick = () => show();
-    document.body.append(btn);
+    root.append(btn);
+
+    const mountHost = () => {
+        if (!host.parentElement && document.body) {
+            document.body.append(host);
+        }
+    };
+    if (document.body) {
+        mountHost();
+    } else if (typeof document.addEventListener === 'function') {
+        document.addEventListener('DOMContentLoaded', mountHost, { once: true });
+    }
 
     function hideInv() {
         if (inv) {
             inv.remove();
         }
         inv = null;
+        invTitle = null;
+        invOpenBtn = null;
+        invDismissBtn = null;
     }
 
     let escListener = null;
 
     function close() {
+        if (!open) return;
         if (escListener) {
             if (typeof removeEventListener === 'function') {
                 try {
@@ -214,11 +262,14 @@
             }
             escListener = null;
         }
+        btn.inert = false;
         setBackgroundInert(false);
-        document.querySelector('.lf-ov')?.remove();
+        root.querySelector('.lf-ov')?.remove();
         open = false;
         sup();
-        const target = (last && document.body && document.body.contains(last)) ? last : btn;
+        const inRoot = last && last !== host && typeof root.contains === 'function' && root.contains(last);
+        const inBody = last && last !== host && document.body && typeof document.body.contains === 'function' && document.body.contains(last);
+        const target = (inRoot || inBody) ? last : btn;
         target?.focus();
     }
 
@@ -226,14 +277,14 @@
         if (open) return;
         open = true;
         hideInv();
-        last = document.activeElement;
+        last = getActiveEl();
 
         const ov = el('div', { className: 'lf-ov' });
         ov.onclick = e => {
             if (e.target === ov) close();
         };
 
-        const m = el('form', { className: 'lf-m', noValidate: true });
+        const m = el('form', { className: 'lf-m', noValidate: true, lang: currentLang });
         m.tabIndex = -1;
         m.setAttribute('role', 'dialog');
         m.setAttribute('aria-modal', 'true');
@@ -246,17 +297,26 @@
         m.append(h, sub);
 
         Q.forEach(q => {
-            const f = el('fieldset');
-            const lg = el('legend', { textContent: t(q.q) + (q.r ? ' *' : '') });
+            const f = el('fieldset', q.n ? { className: 'lf-scale' } : {});
+            if (q.r) {
+                f.setAttribute('aria-required', 'true');
+            }
+            const lg = el('legend', { textContent: t(q.q) });
+            if (q.r) {
+                const reqMark = el('span', { className: 'lf-req', textContent: ' *' });
+                reqMark.setAttribute('aria-hidden', 'true');
+                lg.append(reqMark);
+            }
             f.append(lg);
 
             q.o.forEach(o => {
                 const i = el('input', {
                     type: 'radio',
                     name: q.k,
-                    value: o[0]
+                    value: o[0],
+                    required: !!q.r
                 });
-                f.append(el('label', {}, [
+                f.append(el('label', q.n ? { className: 'lf-scale-option' } : {}, [
                     i,
                     ' ' + (q.n ? o[0] + ' – ' : '') + (ru ? o[2] : o[1])
                 ]));
@@ -277,15 +337,28 @@
         });
         wr.id = 'lf-w';
         const counter = el('p', { id: 'lf-count', className: 'lf-count' });
+        const limitLive = el('span', { className: 'lf-sr-only' });
+        limitLive.setAttribute('aria-live', 'polite');
+        limitLive.setAttribute('aria-atomic', 'true');
+        let lastLimitAnnounced = -1;
         const updateCounter = () => {
-            counter.textContent = t(X.count)
-                .replace('{count}', String([...ta.value].length))
+            const len = [...ta.value].length;
+            const formatted = t(X.count)
+                .replace('{count}', String(len))
                 .replace('{max}', String(ta.maxLength));
+            counter.textContent = formatted;
+            if (len >= 450 && (len === 500 || Math.abs(len - lastLimitAnnounced) >= 25)) {
+                lastLimitAnnounced = len;
+                limitLive.textContent = formatted;
+            } else if (len < 450 && lastLimitAnnounced !== -1) {
+                lastLimitAnnounced = -1;
+                limitLive.textContent = '';
+            }
         };
         updateCounter();
         ta.setAttribute('aria-describedby', 'lf-w lf-count');
         ta.addEventListener('input', updateCounter);
-        cf.append(cl, wr, ta, counter);
+        cf.append(cl, wr, ta, counter, limitLive);
         m.append(cf);
 
         const hp = el('input', {
@@ -300,8 +373,28 @@
 
         const er = el('div', { className: 'lf-err' });
         er.setAttribute('role', 'alert');
-        er.setAttribute('aria-live', 'polite');
+        er.setAttribute('aria-atomic', 'true');
         m.append(er);
+
+        const createErrorIcon = () => {
+            if (typeof document.createElementNS !== 'function') {
+                return el('span', { className: 'lf-err-icon', textContent: '!' });
+            }
+            const svgNs = 'http://www.w3.org/2000/svg';
+            const iconSvg = document.createElementNS(svgNs, 'svg');
+            iconSvg.setAttribute('viewBox', '0 0 20 20');
+            iconSvg.setAttribute('width', '18');
+            iconSvg.setAttribute('height', '18');
+            iconSvg.setAttribute('aria-hidden', 'true');
+            iconSvg.setAttribute('class', 'lf-err-icon');
+            const path = document.createElementNS(svgNs, 'path');
+            path.setAttribute('fill-rule', 'evenodd');
+            path.setAttribute('clip-rule', 'evenodd');
+            path.setAttribute('fill', 'currentColor');
+            path.setAttribute('d', 'M10 18a8 8 0 100-16 8 8 0 000 16zM9 9a1 1 0 012 0v4a1 1 0 11-2 0V9zm1-4a1.25 1.25 0 100 2.5 1.25 1.25 0 000-2.5z');
+            iconSvg.appendChild(path);
+            return iconSvg;
+        };
 
         const setError = msg => {
             if (!msg) {
@@ -309,15 +402,8 @@
                 er.style.display = 'none';
                 return;
             }
-            const iconSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-            iconSvg.setAttribute('viewBox', '0 0 20 20');
-            iconSvg.setAttribute('width', '18');
-            iconSvg.setAttribute('height', '18');
-            iconSvg.setAttribute('aria-hidden', 'true');
-            iconSvg.setAttribute('class', 'lf-err-icon');
-            iconSvg.innerHTML = '<path fill-rule="evenodd" clip-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9 9a1 1 0 012 0v4a1 1 0 11-2 0V9zm1-4a1.25 1.25 0 100 2.5 1.25 1.25 0 000-2.5z" fill="currentColor"/>';
             const span = el('span', { textContent: msg });
-            er.replaceChildren(iconSvg, span);
+            er.replaceChildren(createErrorIcon(), span);
             er.style.display = 'flex';
         };
 
@@ -343,10 +429,14 @@
         m.append(el('div', { className: 'lf-a' }, [sb, nb]), priv);
 
         let token = '';
-        fetch(base + 'token.php', { cache: 'no-store' })
+        const refreshToken = () => fetch(base + 'token.php', { cache: 'no-store' })
             .then(r => r.json())
-            .then(j => token = j.token)
-            .catch(() => {});
+            .then(j => {
+                token = j && typeof j.token === 'string' ? j.token : '';
+                return token;
+            })
+            .catch(() => '');
+        let tokenPromise = refreshToken();
 
         m.onsubmit = async e => {
             e.preventDefault();
@@ -355,11 +445,21 @@
 
             if (!v('purpose') || !v('completed') || !v('ease_rating')) {
                 setError(t(X.req));
+                const missingKey = !v('purpose') ? 'purpose' : (!v('completed') ? 'completed' : 'ease_rating');
+                const firstMissing = m.querySelector(`input[name=${missingKey}]`);
+                if (firstMissing && typeof firstMissing.focus === 'function') {
+                    firstMissing.focus();
+                }
                 return;
             }
 
             sb.disabled = true;
             setError('');
+
+            if (!token && tokenPromise) {
+                await tokenPromise;
+                if (!open) return;
+            }
 
             const body = {
                 token,
@@ -368,7 +468,7 @@
                 completed: v('completed'),
                 ease_rating: +v('ease_rating'),
                 difficulty: v('difficulty') || null,
-                comment: ta.value.slice(0, 500) || null,
+                comment: [...ta.value].slice(0, 500).join('') || null,
                 page_group: D.page || null,
                 website: hp.value
             };
@@ -379,70 +479,78 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(body)
                 });
+                if (!open) return;
 
                 if (r.ok) {
                     sup();
                     m.removeAttribute('aria-describedby');
                     const thanks = el('h2', { id: 'lf-h', textContent: t(X.ok) });
+                    thanks.setAttribute('role', 'status');
                     const ok = el('button', {
                         type: 'button',
                         className: 'lf-primary',
                         textContent: 'OK',
                         onclick: () => close()
                     });
+                    ok.setAttribute('aria-describedby', 'lf-h');
                     m.replaceChildren(
                         thanks,
                         el('div', { className: 'lf-a lf-success-actions' }, [ok])
                     );
                     ok.focus();
+                } else if (r.status === 429) {
+                    setError(t(X.rate));
                 } else {
-                    if (r.status === 429) {
-                        setError(t(X.rate));
-                    } else if (r.status === 409) {
-                        setError(t(X.dup));
-                        fetch(base + 'token.php', { cache: 'no-store' })
-                            .then(r => r.json())
-                            .then(j => token = j.token)
-                            .catch(() => {});
-                        sb.disabled = false;
-                    } else {
-                        setError(t(X.er));
-                        fetch(base + 'token.php', { cache: 'no-store' })
-                            .then(r => r.json())
-                            .then(j => token = j.token)
-                            .catch(() => {});
-                        sb.disabled = false;
-                    }
+                    setError(r.status === 409 ? t(X.dup) : t(X.er));
+                    token = '';
+                    tokenPromise = refreshToken();
+                    sb.disabled = false;
                 }
             } catch (x) {
+                if (!open) return;
                 setError(t(X.er));
+                if (!token) {
+                    tokenPromise = refreshToken();
+                }
                 sb.disabled = false;
             }
         };
 
-        escListener = e => {
-            if (e && (e.key === 'Escape' || e.key === 'Esc' || e.keyCode === 27)) {
+        const isEscape = e => e && (e.key === 'Escape' || e.key === 'Esc' || e.keyCode === 27);
+
+        const handleModalKeydown = e => {
+            if (isEscape(e)) {
                 if (typeof e.preventDefault === 'function') e.preventDefault();
                 if (typeof e.stopPropagation === 'function') e.stopPropagation();
                 close();
                 return;
             }
-            if (e.key === 'Tab') {
+            if (e && e.key === 'Tab') {
                 const f = [...m.querySelectorAll('input:not([tabindex="-1"]),textarea,button:not(:disabled),a[href]')];
+                if (!f.length) return;
                 const a = f[0];
                 const z = f[f.length - 1];
+                const activeEl = getActiveEl();
 
-                if (e.shiftKey && (document.activeElement === a || document.activeElement === h)) {
+                if (e.shiftKey && (activeEl === a || activeEl === h)) {
                     e.preventDefault();
                     z.focus();
-                } else if (!e.shiftKey && document.activeElement === z) {
+                } else if (!e.shiftKey && activeEl === z) {
                     e.preventDefault();
                     a.focus();
                 }
             }
         };
 
-        m.onkeydown = escListener;
+        escListener = e => {
+            if (isEscape(e)) {
+                if (typeof e.preventDefault === 'function') e.preventDefault();
+                if (typeof e.stopPropagation === 'function') e.stopPropagation();
+                close();
+            }
+        };
+
+        m.onkeydown = handleModalKeydown;
         if (typeof addEventListener === 'function') {
             try {
                 addEventListener('keydown', escListener, true);
@@ -450,8 +558,9 @@
         }
 
         ov.append(m);
-        document.body.append(ov);
-        setBackgroundInert(true, ov);
+        root.append(ov);
+        btn.inert = true;
+        setBackgroundInert(true, host);
         h.focus();
     }
 
@@ -465,7 +574,9 @@
 
     const addPage = key => {
         if (typeof key !== 'string' || !key.trim()) return;
-        pages.add(key.trim().slice(0, 200));
+        const clean = key.trim().slice(0, 200);
+        if (!pages.has(clean) && pages.size >= 50) return;
+        pages.add(clean);
         ls.set(P, JSON.stringify([...pages]));
     };
 
@@ -474,21 +585,21 @@
 
     // Автоприглашение: две разные страницы и 45 секунд активности, если оно не подавлено и нет важной операции.
     setInterval(() => {
-        if (document.hidden) return;
+        if (document.hidden || suppressed()) return;
         const ms = (+ls.get(M) || 0) + 1000;
         ls.set(M, String(ms));
 
-        if (!inv && !open && !crit && !suppressed() && pages.size >= inviteMinPages && ms >= inviteAfterMs) {
-            inv = el('div', { className: 'lf-inv' });
+        if (!inv && !open && !crit && pages.size >= inviteMinPages && ms >= inviteAfterMs) {
+            inv = el('div', { className: 'lf-inv', lang: currentLang });
             inv.setAttribute('role', 'region');
-            inv.setAttribute('aria-label', t(X.h));
+            inv.setAttribute('aria-labelledby', 'lf-inv-title');
 
-            const o = el('button', {
+            invOpenBtn = el('button', {
                 type: 'button',
                 textContent: t(X.btn),
                 onclick: () => show()
             });
-            const d = el('button', {
+            invDismissBtn = el('button', {
                 type: 'button',
                 textContent: t(X.no),
                 onclick: () => {
@@ -497,20 +608,21 @@
                 },
                 className: 'lf-inv-dismiss'
             });
+            invTitle = el('p', {
+                id: 'lf-inv-title',
+                textContent: t(X.h),
+                className: 'lf-inv-title'
+            });
 
-            inv.append(
-                el('p', {
-                    textContent: t(X.h),
-                    className: 'lf-inv-title'
-                }),
-                o,
-                d
-            );
-            document.body.append(inv);
+            inv.append(invTitle, invOpenBtn, invDismissBtn);
+            if (host.parentElement || document.body) {
+                mountHost();
+                root.append(inv);
+            }
         }
     }, 1000);
 
-    // API интеграции: событие window 'limis-feedback:critical' {detail:{active:bool}} или LimisFeedback.setCritical(bool)
+    // API интеграции: событие window 'limis-feedback:critical' или LimisFeedback.setCritical(bool)
     const set = b => {
         crit = !!b;
         if (crit) {
@@ -523,8 +635,15 @@
             currentLang = normalized;
             ru = currentLang === 'ru';
             ls.set('language', currentLang);
+            host.lang = currentLang;
             if (btn) {
                 btn.textContent = t(X.btn);
+            }
+            if (inv) {
+                inv.lang = currentLang;
+                if (invTitle) invTitle.textContent = t(X.h);
+                if (invOpenBtn) invOpenBtn.textContent = t(X.btn);
+                if (invDismissBtn) invDismissBtn.textContent = t(X.no);
             }
         }
     };
@@ -534,7 +653,32 @@
         setLanguage: setLang,
         getLanguage: () => currentLang
     };
-    addEventListener('limis-feedback:critical', e => set(e.detail && e.detail.active));
-    addEventListener('limis-feedback:lang', e => setLang(e.detail && (e.detail.lang || e.detail.language)));
-    addEventListener('limis-feedback:language', e => setLang(e.detail && (e.detail.lang || e.detail.language)));
+    addEventListener('limis-feedback:critical', e => {
+        const detail = e && e.detail;
+        set(typeof detail === 'boolean' ? detail : (detail && detail.active));
+    });
+    const onLanguageEvent = e => {
+        const detail = e && e.detail;
+        setLang(typeof detail === 'string' ? detail : (detail && (detail.lang || detail.language)));
+    };
+    addEventListener('limis-feedback:lang', onLanguageEvent);
+    addEventListener('limis-feedback:language', onLanguageEvent);
+    addEventListener('limis-feedback:page', e => {
+        const detail = e && e.detail;
+        addPage(typeof detail === 'string' ? detail : (detail && (detail.page || detail.pageKey)));
+    });
+
+    if (typeof MutationObserver === 'function' && document.documentElement) {
+        try {
+            const langObserver = new MutationObserver(() => {
+                const docLang = (document.documentElement.lang || '').trim().toLowerCase();
+                if (docLang.startsWith('ru')) {
+                    setLang('ru');
+                } else if (docLang.startsWith('et')) {
+                    setLang('et');
+                }
+            });
+            langObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
+        } catch (e) {}
+    }
 })();

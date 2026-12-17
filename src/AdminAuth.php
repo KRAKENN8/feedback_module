@@ -14,28 +14,31 @@ final class AdminAuth
     /** @var string Основная привилегированная роль LIMIS с доступом к статистике */
     public const ROLE_PEAKASUTAJA = 'Peakasutaja';
 
-    /** @var string Стандартная роль сотрудника без прав просмотра статистики */
-    public const ROLE_KASUTAJA = 'kasutaja';
-
-    /** @var string Роль физического лица (жителя) */
-    public const ROLE_KODANIK = 'kodanik_er';
-
     /**
      * Получить активную роль из текущей сессии.
-     * Проверяет ключи, используемые в LIMIS:
-     * - $_SESSION['active_role'] (имя поля из формы выбора аккаунта LIMIS)
-     * - $_SESSION['role']
-     * - $_SESSION['user']['role']
-     * - $_SESSION['user_role']
+     * Проверяет ключи из конфигурации 'session_role_keys' (по умолчанию
+     * $_SESSION['active_role'], $_SESSION['role'], $_SESSION['user_role'])
+     * а также $_SESSION['user']['role'].
      *
      * @return string|null Имя активной роли либо null, если пользователь не авторизован
      */
     public static function getActiveRole(): ?string
     {
-        $role = $_SESSION['active_role']
-            ?? $_SESSION['role']
-            ?? ($_SESSION['user']['role'] ?? null)
-            ?? ($_SESSION['user_role'] ?? null);
+        $configuredKeys = cfg()['session_role_keys'] ?? ['active_role', 'role', 'user_role'];
+        $role = null;
+
+        if (is_array($configuredKeys)) {
+            foreach ($configuredKeys as $key) {
+                if (is_string($key) && isset($_SESSION[$key])) {
+                    $role = $_SESSION[$key];
+                    break;
+                }
+            }
+        }
+
+        if ($role === null && isset($_SESSION['user']) && is_array($_SESSION['user']) && isset($_SESSION['user']['role'])) {
+            $role = $_SESSION['user']['role'];
+        }
 
         if (is_string($role) && trim($role) !== '') {
             return trim($role);
@@ -45,11 +48,11 @@ final class AdminAuth
     }
 
     /**
-     * Проверка, обладает ли текущая сессия правами Peakasutaja.
+     * Проверка, обладает ли текущая сессия правами Peakasutaja (или ролью из 'admin_roles').
      * Проверка выполняется регистронезависимо ('peakasutaja', 'Peakasutaja', 'PEAKASUTAJA'),
      * а также поддерживает составные идентификаторы формата 'peakasutaja:...'.
      *
-     * @return bool true, если активная роль является Peakasutaja
+     * @return bool true, если активная роль разрешена для админ-панели
      */
     public static function isPeakasutaja(): bool
     {
@@ -58,8 +61,22 @@ final class AdminAuth
             return false;
         }
 
-        return strcasecmp($role, self::ROLE_PEAKASUTAJA) === 0
-            || stripos($role, 'peakasutaja:') === 0;
+        $allowedRoles = cfg()['admin_roles'] ?? [self::ROLE_PEAKASUTAJA];
+        if (!is_array($allowedRoles) || $allowedRoles === []) {
+            $allowedRoles = [self::ROLE_PEAKASUTAJA];
+        }
+
+        foreach ($allowedRoles as $allowed) {
+            if (!is_string($allowed) || trim($allowed) === '') {
+                continue;
+            }
+            $needle = trim($allowed);
+            if (strcasecmp($role, $needle) === 0 || stripos($role, $needle . ':') === 0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -86,6 +103,16 @@ final class AdminAuth
     }
 
     /**
+     * Проверяет, работает ли панель в штатном режиме интеграции с сессией LIMIS.
+     *
+     * @return bool
+     */
+    public static function isLimisMode(): bool
+    {
+        return self::getAuthMode() === 'limis';
+    }
+
+    /**
      * Установить роль в сессию (для автономного входа и тестирования).
      *
      * @param string $role
@@ -98,12 +125,12 @@ final class AdminAuth
     }
 
     /**
-     * Сбросить роль и завершить сессию.
+     * Сбросить роль в автономной сессии.
      *
      * @return void
      */
     public static function logout(): void
     {
-        unset($_SESSION['role'], $_SESSION['active_role'], $_SESSION['user']);
+        unset($_SESSION['role'], $_SESSION['active_role'], $_SESSION['user'], $_SESSION['user_role']);
     }
 }
