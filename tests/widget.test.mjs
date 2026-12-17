@@ -25,6 +25,8 @@ class FakeElement {
         this.type = attrs.type || '';
         this.name = attrs.name || '';
         this.id = attrs.id || '';
+        this.lang = attrs.lang || '';
+        this.rel = attrs.rel || '';
         this.href = attrs.href || '';
         this.textContent = attrs.textContent || '';
         this.value = attrs.value !== undefined ? String(attrs.value) : '';
@@ -34,6 +36,9 @@ class FakeElement {
         this.tabIndex = attrs.tabIndex !== undefined ? attrs.tabIndex : 0;
         this.style = {};
         this.children = [];
+        this.shadowRoot = null;
+        this.host = null;
+        this.activeElement = null;
         this.parentElement = null;
         this.ownerDocument = null;
         this.attributes = new Map();
@@ -81,8 +86,17 @@ class FakeElement {
         this.attributes.delete(name);
     }
 
+    attachShadow() {
+        const sr = new FakeElement('#shadow-root');
+        sr.ownerDocument = this.ownerDocument;
+        sr.host = this;
+        this.shadowRoot = sr;
+        return sr;
+    }
+
     contains(target) {
         if (target === this) return true;
+        if (this.shadowRoot && this.shadowRoot.contains(target)) return true;
         return this.children.some(child => child.contains(target));
     }
 
@@ -105,6 +119,17 @@ class FakeElement {
         if (this.ownerDocument) {
             this.ownerDocument.activeElement = this;
         }
+        let cur = this.parentElement;
+        while (cur) {
+            if (cur.tagName === '#SHADOW-ROOT') {
+                cur.activeElement = this;
+                if (this.ownerDocument && cur.host) {
+                    this.ownerDocument.activeElement = cur.host;
+                }
+                break;
+            }
+            cur = cur.parentElement;
+        }
     }
 
     querySelector(selector) {
@@ -114,12 +139,14 @@ class FakeElement {
     querySelectorAll(selector) {
         const matches = [];
         const testMatch = el => {
+            if (selector === '#limis-feedback-root' && el.id === 'limis-feedback-root') return true;
             if (selector === '.lf-ov' && el.className?.includes('lf-ov')) return true;
             if (selector === '.lf-inv' && el.className?.includes('lf-inv')) return true;
             if (selector === '.lf-inv-title' && el.className?.includes('lf-inv-title')) return true;
             if (selector === '.lf-btn' && el.className?.includes('lf-btn')) return true;
             if (selector === '.lf-inv-dismiss' && el.className?.includes('lf-inv-dismiss')) return true;
             if (selector === '.lf-err' && el.className?.includes('lf-err')) return true;
+            if (selector === 'link' && el.tagName === 'LINK') return true;
             if (selector === 'input' && el.tagName === 'INPUT') return true;
             if (selector === 'textarea' && el.tagName === 'TEXTAREA') return true;
             if (selector === 'button' && el.tagName === 'BUTTON') return true;
@@ -136,6 +163,9 @@ class FakeElement {
 
         const walk = el => {
             if (testMatch(el)) matches.push(el);
+            if (el.shadowRoot) {
+                for (const srChild of el.shadowRoot.children) walk(srChild);
+            }
             for (const child of el.children) walk(child);
         };
         for (const child of this.children) walk(child);
@@ -232,6 +262,15 @@ function loadWidget({
     doc.documentElement.ownerDocument = doc;
 
     const window = {};
+    const observers = [];
+    class FakeMutationObserver {
+        constructor(cb) {
+            this.cb = cb;
+            observers.push(this);
+        }
+        observe() {}
+        disconnect() {}
+    }
     const defaultFetch = async () => ({ ok: true, status: 200, json: async () => ({ token: 'mock-token' }) });
 
     runInNewContext(widgetSource, {
@@ -240,6 +279,7 @@ function loadWidget({
         localStorage,
         location: new URL(href),
         URL,
+        MutationObserver: FakeMutationObserver,
         addEventListener,
         removeEventListener,
         setInterval,
@@ -252,6 +292,10 @@ function loadWidget({
         document: doc,
         storage: values,
         tick: () => intervalFn?.(),
+        mutateDocLang: nextLang => {
+            doc.documentElement.lang = nextLang;
+            for (const obs of observers) obs.cb([]);
+        },
         triggerDomReady: () => {
             doc.body = bodyEl;
             for (const fn of docListeners.get('DOMContentLoaded') || []) fn();
@@ -413,8 +457,10 @@ test('clicking trigger button opens modal dialog and sets accessibility attribut
     assert.equal(dialog.getAttribute('aria-modal'), 'true');
     assert.ok(dialog.getAttribute('aria-label') === 'Tagasiside küsitlus' || dialog.getAttribute('aria-labelledby') === 'lf-h');
     assert.equal(dialog.getAttribute('aria-describedby'), 'lf-sub');
-    assert.equal(widget.document.activeElement.id, 'lf-h');
-    assert.equal(widget.document.activeElement.tabIndex, -1);
+    const host = widget.document.querySelector('#limis-feedback-root');
+    assert.notEqual(host.shadowRoot, null);
+    assert.equal(host.shadowRoot.activeElement.id, 'lf-h');
+    assert.equal(host.shadowRoot.activeElement.tabIndex, -1);
 });
 
 test('escape key closes modal and sets 30-day suppression', () => {
@@ -434,19 +480,26 @@ test('escape key closes modal and sets 30-day suppression', () => {
 
 test('modal dialog sets inert on background elements and restores it on close', () => {
     const widget = loadWidget({ pageKey: 'home' });
+    const bgSibling = widget.document.createElement('main');
+    widget.document.body.append(bgSibling);
+    const host = widget.document.querySelector('#limis-feedback-root');
     const triggerBtn = widget.document.querySelector('.lf-btn');
     assert.equal(triggerBtn.inert, undefined);
 
     triggerBtn.onclick();
     assert.equal(triggerBtn.inert, true);
+    assert.equal(bgSibling.inert, true);
+    assert.equal(host.inert, undefined);
 
     const dialog = widget.document.querySelector('.lf-ov').children[0];
     dialog.onkeydown({ key: 'Escape' });
     assert.equal(triggerBtn.inert, false);
+    assert.equal(bgSibling.inert, false);
 });
 
 test('tab key navigation is trapped within modal dialog controls', () => {
     const widget = loadWidget({ pageKey: 'home' });
+    const host = widget.document.querySelector('#limis-feedback-root');
     const triggerBtn = widget.document.querySelector('.lf-btn');
     triggerBtn.onclick();
 
@@ -460,25 +513,25 @@ test('tab key navigation is trapped within modal dialog controls', () => {
     const preventDefault = () => { defaultPrevented = true; };
 
     // Shift+Tab on first control focuses last control
-    widget.document.activeElement = firstControl;
+    firstControl.focus();
     dialog.onkeydown({ key: 'Tab', shiftKey: true, preventDefault });
     assert.equal(defaultPrevented, true);
-    assert.equal(widget.document.activeElement, lastControl);
+    assert.equal(host.shadowRoot.activeElement, lastControl);
 
     // Shift+Tab on heading also wraps to last control
     const heading = dialog.children.find(el => el.id === 'lf-h');
-    widget.document.activeElement = heading;
+    heading.focus();
     defaultPrevented = false;
     dialog.onkeydown({ key: 'Tab', shiftKey: true, preventDefault });
     assert.equal(defaultPrevented, true);
-    assert.equal(widget.document.activeElement, lastControl);
+    assert.equal(host.shadowRoot.activeElement, lastControl);
 
     // Tab on last control focuses first control
     defaultPrevented = false;
-    widget.document.activeElement = lastControl;
+    lastControl.focus();
     dialog.onkeydown({ key: 'Tab', shiftKey: false, preventDefault });
     assert.equal(defaultPrevented, true);
-    assert.equal(widget.document.activeElement, firstControl);
+    assert.equal(host.shadowRoot.activeElement, firstControl);
 });
 
 test('widget resolves language from URL ?lang=ru and syncs to localStorage language key', () => {
@@ -650,4 +703,23 @@ test('form handles 409 duplicate and 429 rate-limit errors appropriately', async
     assert.equal(submitBtn.disabled, true);
     const rateErrText = dialog.querySelector('.lf-err').children.map(c => c.textContent).join(' ');
     assert.match(rateErrText, /Liiga palju|Слишком много/i);
+});
+
+test('widget isolates styles in Shadow DOM and syncs on <html lang> mutation', () => {
+    const widget = loadWidget({ pageKey: 'home' });
+    const host = widget.document.querySelector('#limis-feedback-root');
+    assert.notEqual(host, null);
+    assert.notEqual(host.shadowRoot, null);
+
+    const link = host.shadowRoot.querySelector('link');
+    assert.notEqual(link, null);
+    assert.equal(link.href, 'https://limis.example/tagasiside/widget.css');
+
+    const triggerBtn = widget.document.querySelector('.lf-btn');
+    assert.equal(triggerBtn.textContent, 'Hinda LIMIS-t');
+
+    widget.mutateDocLang('ru');
+    assert.equal(triggerBtn.textContent, 'Оценить LIMIS');
+    assert.equal(widget.api.getLanguage(), 'ru');
+    assert.equal(widget.storage.get('language'), 'ru');
 });

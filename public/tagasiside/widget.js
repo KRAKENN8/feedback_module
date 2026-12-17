@@ -3,8 +3,10 @@
  *
  * Возможности:
  * - Автономная работа без внешних зависимостей (чистый JS/CSS).
- * - Определение языка: URL (?lang=ru|et) -> data-lang -> localStorage('language') -> <html> lang -> 'et'.
- * - Синхронизация языка с ключом 'language' в localStorage LIMIS.
+ * - Изоляция стилей через Shadow DOM (`#limis-feedback-root`) для защиты от CSS принимающего сайта.
+ * - Позиционирование в левом нижнем углу (без пересечения со штатным виджетом `? Abi` справа внизу).
+ * - Определение языка: URL (?lang=ru|et) -> localStorage('language') -> data-lang -> <html> lang -> 'et'.
+ * - Автоотслеживание смены <html lang> (MutationObserver) и синхронизация с ключом 'language' в localStorage LIMIS.
  * - Умное автоприглашение: показ после 45 секунд и 2 уникальных страниц (настраиваемо).
  * - Подавление показа на 30 дней после закрытия/отправки и блокировка при критических операциях.
  * - Доступность WCAG/EN 301 549: aria-modal, ловушка фокуса Tab, inert для фона, закрытие по Escape.
@@ -206,21 +208,36 @@
         } catch (e) {}
     };
 
+    const host = el('div', { id: 'limis-feedback-root' });
+    const root = typeof host.attachShadow === 'function' ? host.attachShadow({ mode: 'open' }) : host;
+    const getActiveEl = () => (root !== host && root.activeElement) ? root.activeElement : document.activeElement;
+
+    if (root !== host) {
+        const existingCss = typeof document.querySelector === 'function'
+            ? document.querySelector('link[rel="stylesheet"][href*="widget.css"]')
+            : null;
+        const cssHref = (existingCss && typeof existingCss.getAttribute === 'function' && existingCss.getAttribute('href'))
+            || (base + 'widget.css');
+        root.append(el('link', { rel: 'stylesheet', href: cssHref }));
+    }
+
     const btn = el('button', {
         className: 'lf-btn',
         type: 'button',
         textContent: t(X.btn)
     });
     btn.onclick = () => show();
-    const mountBtn = () => {
-        if (!btn.parentElement && document.body) {
-            document.body.append(btn);
+    root.append(btn);
+
+    const mountHost = () => {
+        if (!host.parentElement && document.body) {
+            document.body.append(host);
         }
     };
     if (document.body) {
-        mountBtn();
+        mountHost();
     } else if (typeof document.addEventListener === 'function') {
-        document.addEventListener('DOMContentLoaded', mountBtn, { once: true });
+        document.addEventListener('DOMContentLoaded', mountHost, { once: true });
     }
 
     function hideInv() {
@@ -245,11 +262,14 @@
             }
             escListener = null;
         }
+        btn.inert = false;
         setBackgroundInert(false);
-        document.querySelector('.lf-ov')?.remove();
+        root.querySelector('.lf-ov')?.remove();
         open = false;
         sup();
-        const target = (last && document.body && document.body.contains(last)) ? last : btn;
+        const inRoot = last && last !== host && typeof root.contains === 'function' && root.contains(last);
+        const inBody = last && last !== host && document.body && typeof document.body.contains === 'function' && document.body.contains(last);
+        const target = (inRoot || inBody) ? last : btn;
         target?.focus();
     }
 
@@ -257,7 +277,7 @@
         if (open) return;
         open = true;
         hideInv();
-        last = document.activeElement;
+        last = getActiveEl();
 
         const ov = el('div', { className: 'lf-ov' });
         ov.onclick = e => {
@@ -481,11 +501,12 @@
                 if (!f.length) return;
                 const a = f[0];
                 const z = f[f.length - 1];
+                const activeEl = getActiveEl();
 
-                if (e.shiftKey && (document.activeElement === a || document.activeElement === h)) {
+                if (e.shiftKey && (activeEl === a || activeEl === h)) {
                     e.preventDefault();
                     z.focus();
-                } else if (!e.shiftKey && document.activeElement === z) {
+                } else if (!e.shiftKey && activeEl === z) {
                     e.preventDefault();
                     a.focus();
                 }
@@ -508,8 +529,9 @@
         }
 
         ov.append(m);
-        document.body.append(ov);
-        setBackgroundInert(true, ov);
+        root.append(ov);
+        btn.inert = true;
+        setBackgroundInert(true, host);
         h.focus();
     }
 
@@ -563,8 +585,9 @@
             });
 
             inv.append(invTitle, invOpenBtn, invDismissBtn);
-            if (document.body) {
-                document.body.append(inv);
+            if (host.parentElement || document.body) {
+                mountHost();
+                root.append(inv);
             }
         }
     }, 1000);
@@ -613,4 +636,18 @@
         const detail = e && e.detail;
         addPage(typeof detail === 'string' ? detail : (detail && (detail.page || detail.pageKey)));
     });
+
+    if (typeof MutationObserver === 'function' && document.documentElement) {
+        try {
+            const langObserver = new MutationObserver(() => {
+                const docLang = (document.documentElement.lang || '').trim().toLowerCase();
+                if (docLang.startsWith('ru')) {
+                    setLang('ru');
+                } else if (docLang.startsWith('et')) {
+                    setLang('et');
+                }
+            });
+            langObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
+        } catch (e) {}
+    }
 })();

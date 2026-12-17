@@ -112,7 +112,7 @@ $h = fn(string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBS
     <link rel="icon" type="image/x-icon" href="https://limis.narva.ee/failid/png/Vapp_0_2.ico">
     <title><?= $h($text['headings'][$page]) ?> · LIMIS</title>
     <link rel="stylesheet" href="/site.css">
-    <link rel="stylesheet" href="/tagasiside/widget.css">
+    <link rel="stylesheet" href="/tagasiside/widget.css?v=<?= filemtime(__DIR__ . '/tagasiside/widget.css') ?>">
     <script>
         (function () {
             try {

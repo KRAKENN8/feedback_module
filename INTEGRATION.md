@@ -191,24 +191,26 @@ FLUSH PRIVILEGES;
 
 ### 5.1. Подключение стилей и скрипта
 
-Для наилучшей производительности подключайте CSS в `<head>`, а JavaScript с атрибутом `defer` перед закрывающим тегом `</body>`:
+Для наилучшей производительности подключайте CSS в `<head>` (как предзагрузку — `widget.js` автоматически переиспользует этот же `href` внутри изолированного Shadow DOM) и JavaScript с атрибутом `defer` перед закрывающим тегом `</body>`:
 
 ```html
-<!-- В блоке <head> страницы -->
+<!-- В блоке <head> страницы (опционально для предзагрузки, поддерживается ?v=...) -->
 <link rel="stylesheet" href="/tagasiside/widget.css">
 
 <!-- В нижней части страницы перед </body> -->
 <script
   defer
   src="/tagasiside/widget.js"
-  data-lang="et"
   data-page="eservices"
   data-page-key="service-catalog"
   data-invite-after-seconds="45"
   data-invite-min-pages="2"></script>
 ```
 
-Файлы `widget.js`, `widget.css`, `token.php` и `submit.php` должны размещаться в одном каталоге (`/tagasiside/`), так как скрипт автоматически вычисляет адреса API относительно своего собственного URL.
+Файлы `widget.js`, `widget.css`, `token.php` и `submit.php` должны размещаться в одном каталоге (`/tagasiside/`), так как скрипт автоматически вычисляет адреса API и CSS относительно своего собственного URL.
+
+> [!NOTE]
+> Кнопка виджета размещается в **левом нижнем углу** (`left: 16px; bottom: 16px`), а автоприглашение всплывает над ней (`bottom: 72px`), чтобы не пересекаться со штатным виджетом поддержки `? Abi` (`#support-widget`) в правом нижнем углу `start/main.php`. Виджет изолирован в Shadow DOM (`#limis-feedback-root`) и защищён от глобальных стилей Bootstrap / Semantic UI.
 
 ### 5.2. Параметры конфигурации виджета (HTML data-атрибуты)
 
@@ -249,10 +251,10 @@ FLUSH PRIVILEGES;
 1. **Приоритет выбора языка:**
    - Параметр в URL адресной строки: `?lang=et` или `?lang=ru` (при наличии обновляет `localStorage`).
    - Значение в локальном хранилище: `localStorage.getItem('language')` (сохранённый выбор пользователя LIMIS не перезаписывается дефолтным `data-lang`).
-   - Атрибут тега скрипта: `data-lang="et"` / `data-lang="ru"`.
+   - Атрибут тега скрипта: `data-lang="et"` / `data-lang="ru"` (на страницах с клиентским переключением языка вроде `/#` рекомендуется не задавать статический `data-lang`, чтобы не перебивать `<html lang>` при первом визите).
    - Атрибут документа: `<html lang="ru">`.
    - Значение по умолчанию: `'et'`.
-2. **Синхронизация:** при явном переключении через `?lang=` или `LimisFeedback.setLanguage()` виджет обновляет `localStorage.setItem('language', lang)`, кнопку и открытое приглашение.
+2. **Синхронизация:** при явном переключении через `?lang=`, `LimisFeedback.setLanguage()` или при клиентском изменении атрибута `<html lang>` (`MutationObserver`, как на `/#`) виджет автоматически обновляет `localStorage.setItem('language', lang)`, кнопку и открытое приглашение.
 
 ### 5.5. Программный JavaScript API (`window.LimisFeedback`)
 
@@ -374,7 +376,7 @@ powershell -ExecutionPolicy Bypass -File bin/test.ps1
 Скрипт автоматически выполняет:
 1. Линтинг и проверку синтаксиса всех PHP-файлов (`php -l`).
 2. Проверку доступности Redis.
-3. 25 unit-тестов виджета и 2 теста Redis-клиента (`tests/widget.test.mjs`, `tests/redis.test.mjs`).
+3. 26 unit-тестов виджета и 2 теста Redis-клиента (`tests/widget.test.mjs`, `tests/redis.test.mjs`).
 4. Подъём изолированного PHP-сервера и прогон 22 интеграционных и unit-проверок API, валидатора, репозитория и безопасности админки (`tests/api.test.mjs`, `tests/admin.test.mjs`).
 
 ### 8.2. Управление записью в тестовую базу (`LIMIS_TEST_ALLOW_WRITE`)
