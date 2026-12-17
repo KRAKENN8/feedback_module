@@ -274,7 +274,9 @@ location ~ ^/(config|src|migrations|bin|tests)/ {
 :host {
     all: initial;
     display: block;
-    font: 15px/1.4 'Montserrat', 'Segoe UI', Arial, sans-serif;
+    font-family: inherit;
+    font-size: 15px;
+    line-height: 1.4;
     color: #1b1f24;
     --ee-blue: #005aa3;
     --ee-blue-dark: #003c75;
@@ -296,7 +298,7 @@ location ~ ^/(config|src|migrations|bin|tests)/ {
 
 - **Шапка LIMIS (в админ-панели):** цвет фона `.limis-header` составляет `#24588d` (высота `80px`, без нижней рамки, плоский переключатель `ET | RU` с вертикальным разделителем).
 - **Кнопки и акценты виджета:** основной цвет кнопок LIMIS `#285f99` (`#194a79` при наведении), заголовки `#18324d`, карточки вариантов `#f3f3f3` с рамкой `#eef0f2` и контролами `#bfd0e4`, предупреждение о ПДн `#fff9df` / `#e9dfa9`.
-- **Типографика и размеры:** `'Montserrat'`, `'Segoe UI'`, Arial, sans-serif; все отступы и размеры заданы в `px`, чтобы глобальный `html { font-size: 14px; }` из Semantic UI не искажал пропорции виджета.
+- **Типографика и размеры:** виджет в Shadow DOM наследует `font-family: inherit` от страницы LIMIS (`local-fonts.css` / `system-ui` на `/#` или шрифт основного портала); все размеры заданы в `px`, чтобы глобальный `html { font-size: 14px; }` из Semantic UI не искажал пропорции виджета. В админ-панели используется стек `system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif`.
 - **Фокус клавиатуры:** интерактивные элементы выделяются контуром `outline: 3px solid var(--ee-focus); outline-offset: 3px;`.
 
 ### 5.4. Определение и переключение языков
