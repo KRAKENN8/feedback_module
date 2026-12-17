@@ -72,14 +72,14 @@
 | Путь | Назначение |
 |---|---|
 | `public/tagasiside/widget.js` | Клиентский скрипт опроса (ET/RU), модальное окно, управление фокусом, отправка данных, синхронизация с `localStorage`. |
-| `public/tagasiside/widget.css` | Стили виджета в дизайн-системе LIMIS (токены `--ee-*`), фокусные контуры, адаптивность. |
+| `public/tagasiside/widget.css` | Стили виджета в дизайн-системе LIMIS (`:host`, токены `--ee-*` и `--limis-*`), фокусные контуры, адаптивность. |
 | `public/tagasiside/token.php` | Выдача одноразового HMAC-токена (`Cache-Control: no-store`). |
 | `public/tagasiside/submit.php` | Приём и валидация отзыва, проверка honeypot, токена, rate limiting в Redis и запись в БД. |
 | `public/admin/tagasiside.php` | Контроллер панели администратора, фильтры по периодам/языкам, экспорт в CSV. |
 | `public/admin/tagasiside-dashboard.view.php` | Шаблон дашборда аналитики и таблицы отзывов. |
 | `public/admin/tagasiside-login.view.php` | Экран автономного входа по паролю для локальной разработки (`auth_mode => 'standalone'`). |
 | `public/admin/tagasiside-forbidden.view.php` | Экран HTTP 403 Forbidden при нехватке роли `Peakasutaja`. |
-| `public/admin/tagasiside.css`, `tagasiside.js` | Стили административной панели и клиентские обработчики фильтрации. |
+| `public/admin/tagasiside.css`, `tagasiside.js` | Стили административной панели, инициализация полос диаграмм и переключатель видимости пароля. |
 | `src/AdminAuth.php` | Модуль аутентификации: сквозная сессия LIMIS (`auth_mode => 'limis'`) и автономный режим. |
 | `src/FeedbackRepository.php` | Выборка и агрегация метрик дашборда, фильтрация и экспорт в CSV. |
 | `src/bootstrap.php` | Инициализация окружения, подключение к БД, Redis-клиент, извлечение IP с учётом прокси. |
@@ -193,7 +193,7 @@ FLUSH PRIVILEGES;
        'redis_host'            => '127.0.0.1',
        'redis_port'            => 6379,
        'redis_pass'            => null,          // Пароль Redis при наличии
-       'redis_timeout'         => 1.5,
+       'redis_timeout'         => 2.0,
    ];
    ```
 
